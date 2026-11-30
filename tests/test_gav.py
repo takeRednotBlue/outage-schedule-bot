@@ -202,5 +202,19 @@ class GavNotifyTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(any("ГАВ" in t for t in self.sent()))
 
 
+    async def test_screens_show_gav(self):
+        self.episode(True)
+        for cmd in ["/today", "/next"]:
+            self.assertTrue(self.app.screen(1, cmd)[0].startswith("🚨 Зараз діє ГАВ (черга 3)"))
+        self.assertIn("ГАВ: 3 · активна", self.app.screen(1, "/status")[0])
+        self.assertIn("ГПВ 5.1 · ГАВ 3", self.app.screen(1, "/menu")[0])
+        self.store.put("gav_episodes", {})
+        self.assertIn("ГАВ: 3 · неактивна", self.app.screen(1, "/status")[0])
+        self.assertFalse(self.app.screen(1, "/today")[0].startswith("🚨"))
+        self.store.select_gav_queue(1, None)
+        self.assertIn("ГАВ: не обрано", self.app.screen(1, "/status")[0])
+        self.assertIn("ГПВ 5.1 · ГАВ —", self.app.screen(1, "/settings")[0])
+
+
 if __name__ == "__main__":
     unittest.main()

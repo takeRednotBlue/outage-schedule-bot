@@ -22,11 +22,19 @@ The application reads environment variables; it does not automatically load `.en
 
 Send `/start` or `/menu` to open the inline interface. View today's/tomorrow's schedule, the next outage, settings, and bot status by tapping buttons. Navigation edits the same message. Alerts also include menu buttons. A few emojis mark important notifications; the controls use short Ukrainian labels.
 
-To switch queues, tap **«Черга … · змінити»**, then the queue number. Subqueues appear side by side (1.1 / 1.2, etc.); a checkmark shows the current selection. Tap **«Показати графік»** to view its schedule. Settings offer 15/30-minute reminder buttons, pause/resume, queue selection, and subscription deletion. Deletion through the inline menu requires confirmation. Use **«Головне меню»** to return at any time.
+To switch queues, tap **«🔢 ГПВ … · ГАВ …»** in the main menu. The picker has two tabs: **ГПВ** (hourly schedule, opened by default) and **ГАВ** (emergency outages). On the ГПВ tab, subqueues appear side by side (1.1 / 1.2, etc.); a checkmark shows the current selection. Tap **«Показати графік»** to view its schedule. Settings offer 15/30-minute reminder buttons, pause/resume, queue selection, and subscription deletion. Deletion through the inline menu requires confirmation. Use **«Головне меню»** to return at any time.
 
-Commands remain available: `/menu`, `/today`, `/tomorrow`, `/next`, `/queue`, `/settings 15`, `/settings 30`, `/status`, `/pause`, `/resume`, `/delete`. The explicit `/delete` command still deletes immediately. Resuming preserves the selected queue and reminder lead time. `/next` includes an ongoing interval. Only the Mykolaiv provider is supported.
+Commands remain available: `/menu`, `/today`, `/tomorrow`, `/next`, `/queue`, `/gav`, `/settings 15`, `/settings 30`, `/status`, `/pause`, `/resume`, `/delete`. The explicit `/delete` command still deletes immediately. Resuming preserves the selected queue and reminder lead time. `/next` includes an ongoing interval. Only the Mykolaiv provider is supported.
 
 Send `/queue` to open the queue buttons, or `/queue 2.1` (for example) to select one directly. Each user has one independent selection: `/today`, `/tomorrow`, `/next`, `/status`, reminders, and schedule-change notices all use it. Changing queues preserves reminder timing and pause state, clears pending change notices for the previous queue, and skips reminders whose due time predates the selection. Existing subscriptions migrate automatically to queue 5.1 without losing their settings. Queue names and IDs are refreshed from the operator's catalog; before the first successful fetch, `/queue` offers the known 1.1–6.2 choices. A missing queue never silently falls back to another queue's schedule. Older buttons are checked against the current catalog; deleted subscriptions are not recreated by navigation or queue-selection buttons.
+
+### ГАВ (emergency outages)
+
+ГПВ (графік погодинних відключень) is the hourly schedule described above. ГАВ (графік аварійних відключень) has its own queues: 1–10 and 1(Р)–10(Р). Selecting a ГАВ queue is optional; nothing is selected by default. Use the **ГАВ** tab or `/gav` to pick one (`/gav 3(Р)`), and **«ГАВ: не стежити»** or `/gav off` to stop.
+
+ГАВ has no time schedule. The operator's queue list marks a queue `enabled` while it is cut off right now, and the bot checks this on every fetch (every 180 seconds by default). There are no advance reminders. When your ГАВ queue turns on, the bot sends a 🚨 notice. While it stays on, you get no ГПВ reminders, start/end messages, or schedule-change notices; a pending change notice is sent after the ГАВ cut ends. When it turns off, the bot sends a ✅ notice, mentions the ГПВ interval running at that moment (if any), and ГПВ notifications resume. Skipped ГПВ reminders are not caught up. Only your own ГАВ queue pauses ГПВ; other ГАВ queues being on does not.
+
+Paused users get no ГАВ notices. Someone who pauses during a cut and resumes after it ended gets no late "ended" notice. Changing or clearing the ГАВ queue during a cut sends no "ended" notice, and ГПВ resumes immediately. While data is stale, no ГАВ notices are sent. `/today`, `/tomorrow`, and `/next` show a 🚨 banner while your ГАВ queue is on, and `/status` shows its state.
 
 Run **one instance per token/database**. Long polling requires no public port or domain. If this bot previously used webhooks, remove its webhook before starting long polling; the application does not change webhook settings automatically.
 
@@ -36,7 +44,8 @@ The following public endpoints were checked during development:
 
 - `https://off.energy.mk.ua/api/v2/schedule/active`
 - `https://off.energy.mk.ua/api/schedule/time-series`
-- `https://off.energy.mk.ua/api/outage-queue/by-type/3`
+- `https://off.energy.mk.ua/api/outage-queue/by-type/3` (ГПВ queues)
+- `https://off.energy.mk.ua/api/outage-queue/by-type/1` (ГАВ queues and their `enabled` flags)
 
 The parser joins queue/time-slot IDs and derives the local calendar date from the schedule's timezone-aware `from`. Adjacent slots of the same category are merged. End-at-midnight slots roll to the next day. Missing publication differs from a published schedule with no intervals. Unknown categories, missing slot definitions, overlaps, or invalid queue mappings reject the refresh and retain the previous snapshot. Valid queue ID changes are followed using the operator's current catalog.
 

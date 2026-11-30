@@ -208,12 +208,13 @@ class Application:
         schedule = self.store.load_schedule(queue)
         available = sorted(self.store.get("queues", dict.fromkeys(DEFAULT_QUEUES)),
                            key=lambda name: tuple(map(int, name.split("."))))
+        label = f"ГПВ {queue} · ГАВ {(subscriber['gav_queue'] if subscriber else None) or '—'}"
         gav_available = sorted(self.store.get("gav_queues") or DEFAULT_GAV, key=gav_sort_key)
         if command in {"/start", "/resume"}:
             self.store.subscribe(chat_id, now.timestamp())
             self.store.put(f"change:{chat_id}", None)
             subscriber = self.store.subscriber(chat_id)
-            text = (f"🔔 Сповіщення увімкнено\nМиколаївобленерго · черга {queue}\n"
+            text = (f"🔔 Сповіщення увімкнено\nМиколаївобленерго · {label}\n"
                     f"Нагадування за {subscriber['minutes']} хв\n\n"
                     "Оберіть дію нижче. Щоб змінити чергу, натисніть кнопку з її номером.\n\n"
                     "Повідомлення базуються на графіку й не підтверджують фактичний стан світла.")
@@ -264,7 +265,7 @@ class Application:
                 self.store.reminder(chat_id, int(words[1]))
                 text = f"🔔 Нагадування за {words[1]} хв."
             else:
-                text = (f"⚙️ Налаштування · черга {queue}\n\nНагадування за {subscriber['minutes']} хв\n"
+                text = (f"⚙️ Налаштування · {label}\n\nНагадування за {subscriber['minutes']} хв\n"
                         f"Сповіщення: {'увімкнено' if subscriber['active'] else 'призупинено'}\n\n"
                         "Оберіть час нагадування нижче.")
         elif command == "/status":
@@ -272,12 +273,15 @@ class Application:
             stamp = datetime.fromtimestamp(last, KYIV).strftime("%d.%m %H:%M:%S") if last else "ще немає"
             subscriber = self.store.subscriber(chat_id)
             indicator = "✅" if self.fresh(now.timestamp()) else "⚠️"
-            text = (f"{indicator} Стан бота\nМиколаївобленерго · черга {queue}\n\n"
+            text = (f"{indicator} Стан бота\nМиколаївобленерго · {label}\n\n"
                     f"Дані: {'свіжі' if self.fresh(now.timestamp()) else 'застарілі / недоступні'}\n"
                     f"Останнє оновлення: {stamp} (Київ)\n\n"
                     f"Сповіщення: {'увімкнено' if subscriber and subscriber['active'] else 'вимкнено'}")
             if subscriber:
                 text += f"\nНагадування за {subscriber['minutes']} хв"
+            gav = subscriber["gav_queue"] if subscriber else None
+            text += (f"\nГАВ: {gav} · {'активна' if self.gav_active(subscriber) else 'неактивна'}"
+                     if gav else "\nГАВ: не обрано")
             if schedule is None:
                 text += "\nГрафік обраної черги недоступний."
         elif command in {"/today", "/tomorrow", "/next"}:
@@ -295,8 +299,10 @@ class Application:
                 text = render_day(schedule, day, queue)
             if schedule and not self.fresh(now.timestamp()):
                 text = "⚠️ Збережені дані застарілі.\n\n" + text
+            if gav := self.gav_active(subscriber):
+                text = f"🚨 Зараз діє ГАВ (черга {gav})\nГрафік ГПВ нижче наразі може не діяти.\n\n" + text
         elif command == "/menu":
-            text = (f"Миколаївобленерго · черга {queue}\n\nОберіть дію нижче.\n"
+            text = (f"Миколаївобленерго · {label}\n\nОберіть дію нижче.\n"
                     "Час у графіках — за Києвом.")
         else:
             text = HELP_TEXT
