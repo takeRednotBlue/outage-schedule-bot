@@ -15,10 +15,10 @@ from aiogram.filters import Command
 from aiogram.types import BotCommand, CallbackQuery, LinkPreviewOptions, Message
 
 from .engine import due_events
-from .gav import next_episodes, parse_gav_catalog
+from .gav import DEFAULT_GAV, gav_sort_key, next_episodes, parse_gav_catalog
 from .schedule import KYIV, SOURCE, describe, parse_schedule, render_day
 from .storage import Store
-from .ui import delete_menu, menu, queue_menu, settings_menu
+from .ui import delete_menu, gav_menu, menu, queue_menu, settings_menu
 
 LOG = logging.getLogger(__name__)
 BASE = "https://off.energy.mk.ua"
@@ -28,7 +28,8 @@ HELP_TEXT = (
     "Графік\n"
     "/today — сьогодні\n/tomorrow — завтра\n/next — поточне або наступне відключення\n\n"
     "Налаштування\n"
-    "/queue — обрати чергу\n"
+    "/queue — обрати чергу ГПВ\n"
+    "/gav — обрати чергу ГАВ (аварійні відключення)\n"
     "/settings — час нагадування\n/status — стан бота й свіжість даних\n"
     "/pause — призупинити сповіщення\n/resume — відновити\n/delete — видалити підписку"
 )
@@ -177,6 +178,7 @@ class Application:
         schedule = self.store.load_schedule(queue)
         available = sorted(self.store.get("queues", dict.fromkeys(DEFAULT_QUEUES)),
                            key=lambda name: tuple(map(int, name.split("."))))
+        gav_available = sorted(self.store.get("gav_queues") or DEFAULT_GAV, key=gav_sort_key)
         if command in {"/start", "/resume"}:
             self.store.subscribe(chat_id, now.timestamp())
             self.store.put(f"change:{chat_id}", None)
@@ -201,6 +203,23 @@ class Application:
                         "Натисніть «Показати графік», щоб переглянути розклад.")
                 if not subscriber["active"]:
                     text += "\nСповіщення залишаються призупиненими. Увімкнути їх можна в головному меню."
+        elif command == "/gav":
+            gav = subscriber["gav_queue"] if subscriber else None
+            if len(words) == 1:
+                text = (f"🚨 Черга ГАВ: {gav or 'не обрано'}\n\n"
+                        "ГАВ — графік аварійних відключень. Поки обрана черга ГАВ активна, "
+                        "нагадування за графіком ГПВ призупиняються.\nНатисніть номер черги.")
+            elif len(words) != 2 or (words[1] not in gav_available and words[1] not in {"off", "none"}):
+                text = "Невідома черга.\nОберіть доступну чергу ГАВ нижче."
+            elif subscriber is None:
+                text = "Спочатку увімкніть сповіщення, потім оберіть чергу."
+            elif words[1] in {"off", "none"}:
+                self.store.select_gav_queue(chat_id, None)
+                text = "Черга ГАВ не обрана.\nСповіщення про аварійні відключення вимкнено."
+            else:
+                self.store.select_gav_queue(chat_id, words[1])
+                text = (f"✅ Обрано чергу ГАВ {words[1]}\n\n"
+                        "Бот повідомить, коли оператор позначить її активною.")
         elif command == "/delete":
             self.store.forget(chat_id)
             text = "Підписку та історію сповіщень видалено."
@@ -254,6 +273,8 @@ class Application:
         current = self.store.subscriber(chat_id)
         if command == "/queue" and current:
             keyboard = queue_menu(available, current["queue"])
+        elif command == "/gav" and current:
+            keyboard = gav_menu(gav_available, current["gav_queue"])
         elif command == "/settings":
             keyboard = settings_menu(current)
         else:
@@ -274,9 +295,9 @@ class Application:
             await query.answer("Відкрийте особистий чат із ботом.", show_alert=True)
             return
         parts = (query.data or "").split(":")
-        actions = {"menu", "today", "tomorrow", "next", "queue", "settings", "status",
+        actions = {"menu", "today", "tomorrow", "next", "queue", "gav", "settings", "status",
                    "pause", "resume", "start", "help", "delete", "delete_confirm"}
-        if len(parts) not in (2, 3) or parts[0] != "ui" or parts[1] not in actions or (len(parts) == 3 and parts[1] not in {"queue", "settings"}):
+        if len(parts) not in (2, 3) or parts[0] != "ui" or parts[1] not in actions or (len(parts) == 3 and parts[1] not in {"queue", "gav", "settings"}):
             await query.answer("Ця кнопка недоступна. Відкрийте /menu.", show_alert=True)
             return
         # Acknowledge promptly so Telegram stops the loading indicator.
@@ -317,11 +338,11 @@ async def run():
     async with Bot(token) as bot, httpx.AsyncClient(timeout=20, headers={"User-Agent": "MykolaivScheduleBot/0.1"}) as client:
         app = Application(bot, client, store, poll, stale)
         dispatcher = Dispatcher()
-        dispatcher.message.register(app.command, Command("start", "resume", "delete", "pause", "settings", "status", "today", "tomorrow", "next", "help", "queue", "menu"))
+        dispatcher.message.register(app.command, Command("start", "resume", "delete", "pause", "settings", "status", "today", "tomorrow", "next", "help", "queue", "gav", "menu"))
         dispatcher.callback_query.register(app.callback)
         await bot.set_my_commands([BotCommand(command=c, description=d) for c, d in [
             ("menu", "Головне меню"), ("today", "Графік на сьогодні"), ("tomorrow", "Графік на завтра"), ("next", "Наступне відключення"),
-            ("queue", "Обрати чергу"), ("settings", "Налаштування"), ("status", "Свіжість даних"), ("pause", "Призупинити"), ("resume", "Відновити"), ("delete", "Видалити підписку")]])
+            ("queue", "Обрати чергу ГПВ"), ("gav", "Черга ГАВ"), ("settings", "Налаштування"), ("status", "Свіжість даних"), ("pause", "Призупинити"), ("resume", "Відновити"), ("delete", "Видалити підписку")]])
         task = asyncio.create_task(app.worker())
         polling = asyncio.create_task(dispatcher.start_polling(bot, allowed_updates=["message", "callback_query"]))
         try:

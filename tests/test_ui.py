@@ -42,8 +42,53 @@ class InlineMenuTests(unittest.IsolatedAsyncioTestCase):
         message = SimpleNamespace(chat=SimpleNamespace(id=1, type="private"), text="/queue", answer=AsyncMock())
         await self.app.command(message)
         keyboard = message.answer.call_args.kwargs["reply_markup"]
-        self.assertEqual([b.text for b in keyboard.inline_keyboard[0]], ["1.1", "1.2"])
+        self.assertEqual([b.text for b in keyboard.inline_keyboard[0]], ["✓ ГПВ", "ГАВ"])
+        self.assertEqual([b.text for b in keyboard.inline_keyboard[1]], ["1.1", "1.2"])
         self.assertEqual(buttons(keyboard)["ui:queue:5.1"], "✓ 5.1")
+
+    async def test_main_menu_combines_queues(self):
+        _, kb = self.app.screen(1, "/menu")
+        self.assertEqual(buttons(kb)["ui:queue"], "🔢 ГПВ 5.1 · ГАВ —")
+        self.store.select_gav_queue(1, "3(Р)")
+        _, kb = self.app.screen(1, "/menu")
+        self.assertEqual(buttons(kb)["ui:queue"], "🔢 ГПВ 5.1 · ГАВ 3(Р)")
+
+    async def test_gav_tab_select_and_clear(self):
+        await self.click("ui:gav")
+        kb = self.edited().kwargs["reply_markup"]
+        self.assertEqual(buttons(kb)["ui:gav"], "✓ ГАВ")
+        self.assertEqual(buttons(kb)["ui:queue"], "ГПВ")
+        self.assertEqual([b.text for b in kb.inline_keyboard[1]], ["1", "1(Р)"])
+        self.assertEqual(len([d for d in buttons(kb) if d.startswith("ui:gav:") and d != "ui:gav:none"]), 20)
+        await self.click("ui:gav:3(Р)")
+        self.assertEqual(self.store.subscriber(1)["gav_queue"], "3(Р)")
+        self.assertIn("Обрано чергу ГАВ 3(Р)", self.edited().args[0])
+        self.assertEqual(buttons(self.edited().kwargs["reply_markup"])["ui:gav:3(Р)"], "✓ 3(Р)")
+        await self.click("ui:gav:none")
+        self.assertIsNone(self.store.subscriber(1)["gav_queue"])
+
+    async def test_gav_command_accepts_name_and_off(self):
+        message = SimpleNamespace(chat=SimpleNamespace(id=1, type="private"), text="/gav 4", answer=AsyncMock())
+        await self.app.command(message)
+        self.assertEqual(self.store.subscriber(1)["gav_queue"], "4")
+        message.text = "/gav off"
+        await self.app.command(message)
+        self.assertIsNone(self.store.subscriber(1)["gav_queue"])
+
+    async def test_gav_selection_uses_fetched_catalog(self):
+        self.store.put("gav_queues", {"1": 1, "2": 2})
+        await self.click("ui:gav:3")
+        self.assertIsNone(self.store.subscriber(1)["gav_queue"])
+        self.assertIn("Невідома черга", self.edited().args[0])
+
+    async def test_gav_rejects_unknown_and_deleted(self):
+        await self.click("ui:gav:99")
+        self.assertIn("Невідома черга", self.edited().args[0])
+        self.assertIsNone(self.store.subscriber(1)["gav_queue"])
+        self.store.forget(1)
+        await self.click("ui:gav:3")
+        self.assertIsNone(self.store.subscriber(1))
+        self.assertIn("Спочатку", self.edited().args[0])
 
     async def test_switch_queue_updates_picker_and_preserves_pause_and_timing(self):
         self.store.pause(1)

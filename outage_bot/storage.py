@@ -26,6 +26,9 @@ class Store:
         if "queue" not in columns:
             with self.db:
                 self.db.execute("ALTER TABLE subscribers ADD COLUMN queue TEXT NOT NULL DEFAULT '5.1'")
+        if "gav_queue" not in columns:
+            with self.db:
+                self.db.execute("ALTER TABLE subscribers ADD COLUMN gav_queue TEXT")  # NULL: not watching ГАВ
 
     def subscribe(self, chat_id: int, now: float):
         with self.db:
@@ -50,6 +53,10 @@ class Store:
         with self.db:
             self.db.execute("UPDATE subscribers SET queue=?, since=? WHERE chat_id=?", (queue, now, chat_id))
             self.db.execute("DELETE FROM state WHERE key=?", (f"change:{chat_id}",))
+
+    def select_gav_queue(self, chat_id, queue):
+        with self.db:
+            self.db.execute("UPDATE subscribers SET gav_queue=? WHERE chat_id=?", (queue, chat_id))
 
     def forget(self, chat_id):
         with self.db:
