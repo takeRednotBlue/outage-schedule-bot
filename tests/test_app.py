@@ -11,6 +11,8 @@ from outage_bot.app import Application, database_path
 from outage_bot.schedule import KYIV, Interval, Schedule
 from outage_bot.storage import Store
 
+GAV_ROWS = [{"id": 1, "name": "1", "type_id": 1, "enabled": 0}]
+
 
 class DatabaseConfigurationTests(unittest.TestCase):
     def test_service_uses_writable_state_directory_despite_old_env_path(self):
@@ -84,7 +86,7 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
         active = [{"from": day.isoformat(), "series": []}]
         slots = json.loads((Path(__file__).resolve().parents[1] / "time_series.json").read_text())
         def respond(request):
-            data = active if request.url.path.endswith("active") else slots if request.url.path.endswith("time-series") else [{"id": 24, "name": "5.1", "deleted": 0}]
+            data = active if request.url.path.endswith("active") else slots if request.url.path.endswith("time-series") else GAV_ROWS if request.url.path.endswith("by-type/1") else [{"id": 24, "name": "5.1", "deleted": 0}]
             return httpx.Response(200, json=data)
         async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
             self.app.client = client
@@ -100,6 +102,8 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
                 value = [{"from": "2020-01-01T00:00:00Z", "series": []}]
             elif request.url.path.endswith("time-series"):
                 value = []
+            elif request.url.path.endswith("by-type/1"):
+                value = GAV_ROWS
             else:
                 value = [{"id": 24, "name": "5.1"}]
             return httpx.Response(200, json=value)

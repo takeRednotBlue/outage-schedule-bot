@@ -15,6 +15,7 @@ from aiogram.filters import Command
 from aiogram.types import BotCommand, CallbackQuery, LinkPreviewOptions, Message
 
 from .engine import due_events
+from .gav import next_episodes, parse_gav_catalog
 from .schedule import KYIV, SOURCE, describe, parse_schedule, render_day
 from .storage import Store
 from .ui import delete_menu, menu, queue_menu, settings_menu
@@ -53,11 +54,13 @@ class Application:
         return now - self.store.get("last_success", 0) < self.stale_seconds
 
     async def fetch(self):
-        paths = ["/api/v2/schedule/active", "/api/schedule/time-series", "/api/outage-queue/by-type/3"]
+        paths = ["/api/v2/schedule/active", "/api/schedule/time-series", "/api/outage-queue/by-type/3",
+                 "/api/outage-queue/by-type/1"]
         responses = await asyncio.gather(*(self.client.get(BASE + p) for p in paths))
         for response in responses:
             response.raise_for_status()
-        active, slots, queues = [r.json() for r in responses]
+        active, slots, queues, gav_rows = [r.json() for r in responses]
+        gav_catalog, gav_enabled = parse_gav_catalog(gav_rows)
         catalog = {}
         for row in queues:
             if row.get("deleted") or row.get("type_id", 3) != 3:
@@ -89,7 +92,10 @@ class Application:
                         updates[f"change:{subscriber['chat_id']}"] = revision
         # Publish the complete snapshot only after every queue has validated.
         updates.update(schedules={name: s.to_json() for name, s in schedules.items()},
-                       queues=catalog, last_success=now.timestamp(), last_error=None)
+                       queues=catalog, last_success=now.timestamp(), last_error=None,
+                       gav_queues=gav_catalog,
+                       gav_episodes=next_episodes(self.store.get("gav_episodes", {}), gav_enabled,
+                                                  gav_catalog, now.timestamp()))
         self.store.put_many(updates)
         LOG.info("Schedule fetched for %s queues", len(schedules))
 

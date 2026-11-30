@@ -120,6 +120,8 @@ class QueueTests(unittest.IsolatedAsyncioTestCase):
                 value = [{"from": "2026-11-15T22:00:00Z", "series": rows}]
             elif request.url.path.endswith("time-series"):
                 value = slots
+            elif request.url.path.endswith("by-type/1"):
+                value = [{"id": 1, "name": "1", "type_id": 1, "enabled": 0}]
             else:
                 value = [{"id": 240, "name": "5.1"}, {"id": 160, "name": "2.1"}]
             return httpx.Response(200, json=value)
