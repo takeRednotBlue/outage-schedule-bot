@@ -10,6 +10,7 @@ STATUS_LABELS = {
     "PROBABLY_OFF": "Можливе відключення",
     "SURE_OFF": "Актуальне відключення за даними оператора",
 }
+STATUS_ICONS = {"OFF": "🔴", "SURE_OFF": "🔴", "PROBABLY_OFF": "🟡"}
 
 
 def transition_day(day: date) -> bool:
@@ -91,7 +92,7 @@ def describe(interval: Interval, *, include_date: bool = True) -> str:
     start, end = interval.start.astimezone(KYIV), interval.end.astimezone(KYIV)
     start_format = "%d.%m %H:%M" if include_date else "%H:%M"
     end_format = "%d.%m %H:%M" if include_date or end.date() != start.date() else "%H:%M"
-    return f"{start.strftime(start_format)} — {end.strftime(end_format)}\n{label}"
+    return f"{STATUS_ICONS[interval.kind]} {start.strftime(start_format)} — {end.strftime(end_format)}\n{label}"
 
 
 def render_day(schedule: Schedule, day: date, queue: str = "5.1") -> str:

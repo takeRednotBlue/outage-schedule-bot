@@ -67,6 +67,13 @@ class ScheduleTests(unittest.TestCase):
         result = self.schedule([(24, 1, "OFF")], "2026-07-01T21:00:00Z")
         self.assertEqual(result.intervals[0].start, datetime(2026, 7, 1, 21, tzinfo=UTC))
 
+    def test_describe_prefixes_status_circle(self):
+        start = datetime(2026, 11, 16, 6, tzinfo=UTC)  # 08:00 Kyiv
+        for kind, icon in [("OFF", "🔴"), ("SURE_OFF", "🔴"), ("PROBABLY_OFF", "🟡")]:
+            text = describe(Interval(start, start + timedelta(hours=4), kind), include_date=False)
+            self.assertEqual(text.splitlines()[0], f"{icon} 08:00 — 12:00")
+            self.assertNotIn("🟢", text)
+
 
 class ReminderTests(unittest.TestCase):
     def setUp(self):
