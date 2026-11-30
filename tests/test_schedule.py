@@ -9,6 +9,7 @@ from outage_bot.schedule import Interval, Schedule, describe, parse_schedule, re
 from outage_bot.storage import Store
 
 ROOT = Path(__file__).resolve().parents[1]
+FOLLOW = frozenset({"OFF", "SURE_OFF"})
 
 
 class ScheduleTests(unittest.TestCase):
@@ -97,6 +98,35 @@ class ReminderTests(unittest.TestCase):
         events = list(due_events(self.schedule, self.interval.end, 30, 0))
         self.assertEqual(len(events), 1)
         self.assertTrue(events[0][0].endswith("start"))
+
+    def at(self, schedule, hour_offset_minutes, kinds=None):
+        args = {} if kinds is None else {"kinds": kinds}
+        return [key for key, _ in due_events(schedule, self.start + timedelta(minutes=hour_offset_minutes), 30, 0, **args)]
+
+    def pair(self, first, second):
+        a = Interval(self.start, self.start + timedelta(hours=1), first)
+        b = Interval(a.end, a.end + timedelta(hours=1), second)
+        return a, b, Schedule([a, b], {self.start.date()})
+
+    def test_filter_skips_unfollowed_intervals(self):
+        schedule = Schedule([Interval(self.start, self.interval.end, "PROBABLY_OFF")], {self.start.date()})
+        for delta in (-30, 0, 60):
+            self.assertEqual(self.at(schedule, delta, FOLLOW), [])
+        self.assertEqual([len(self.at(schedule, d)) for d in (-30, 0, 60)], [1, 1, 1])
+
+    def test_end_sent_when_next_interval_unfollowed(self):
+        a, _, schedule = self.pair("OFF", "PROBABLY_OFF")
+        self.assertEqual(self.at(schedule, 60, FOLLOW), [f"{a.key}:end"])
+        self.assertEqual([k for k in self.at(schedule, 60) if k.endswith(":end")], [])
+
+    def test_followed_interval_after_unfollowed_still_announced(self):
+        _, b, schedule = self.pair("PROBABLY_OFF", "OFF")
+        self.assertEqual(self.at(schedule, 30, FOLLOW), [f"{b.key}:before"])
+        self.assertEqual(self.at(schedule, 60, FOLLOW), [f"{b.key}:start"])
+
+    def test_followed_neighbours_keep_boundary_silent(self):
+        _, b, schedule = self.pair("OFF", "SURE_OFF")
+        self.assertEqual(self.at(schedule, 60, FOLLOW), [f"{b.key}:start"])
 
     def test_dst_transition_suppresses_timed_events(self):
         start = datetime(2026, 10, 25, 1, tzinfo=UTC)
