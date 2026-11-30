@@ -58,6 +58,8 @@ def settings_menu(subscriber):
     minutes = subscriber["minutes"]
     return InlineKeyboardMarkup(inline_keyboard=[
         [button(f"{'✓ ' if minutes == n else ''}{n} хв", f"settings:{n}") for n in (15, 30)],
+        [button(f"{'✓ ' if subscriber['notify_mode'] == mode else ''}{label}", f"settings:{mode}")
+         for mode, label in (("all", "Усі"), ("no_probable", "Без 🟡 можливих"))],
         [button("🔢 Змінити чергу", "queue")],
         [button("⏸️ Призупинити" if subscriber["active"] else "🔔 Увімкнути сповіщення",
                 "pause" if subscriber["active"] else "resume")],

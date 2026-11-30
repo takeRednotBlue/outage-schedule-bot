@@ -32,6 +32,9 @@ class Store:
         if "gav_since" not in columns:
             with self.db:
                 self.db.execute("ALTER TABLE subscribers ADD COLUMN gav_since REAL NOT NULL DEFAULT 0")
+        if "notify_mode" not in columns:
+            with self.db:
+                self.db.execute("ALTER TABLE subscribers ADD COLUMN notify_mode TEXT NOT NULL DEFAULT 'all'")
 
     def subscribe(self, chat_id: int, now: float):
         with self.db:
@@ -51,6 +54,10 @@ class Store:
     def reminder(self, chat_id, minutes):
         with self.db:
             self.db.execute("UPDATE subscribers SET minutes=? WHERE chat_id=?", (minutes, chat_id))
+
+    def notify_mode(self, chat_id, mode):
+        with self.db:
+            self.db.execute("UPDATE subscribers SET notify_mode=? WHERE chat_id=?", (mode, chat_id))
 
     def select_queue(self, chat_id, queue, now):
         with self.db:

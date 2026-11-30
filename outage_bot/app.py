@@ -23,6 +23,9 @@ from .ui import delete_menu, gav_menu, menu, queue_menu, settings_menu
 LOG = logging.getLogger(__name__)
 BASE = "https://off.energy.mk.ua"
 DEFAULT_QUEUES = [f"{group}.{part}" for group in range(1, 7) for part in (1, 2)]
+# Which interval statuses each notification mode announces (reminder, start, end).
+NOTIFY_MODES = {"all": frozenset({"OFF", "SURE_OFF", "PROBABLY_OFF"}), "no_probable": frozenset({"OFF", "SURE_OFF"})}
+MODE_TEXT = {"all": "усі інтервали", "no_probable": "без 🟡 можливих"}
 HELP_TEXT = (
     "/menu — головне меню з кнопками\n\n"
     "Графік\n"
@@ -30,7 +33,7 @@ HELP_TEXT = (
     "Налаштування\n"
     "/queue — обрати чергу ГПВ\n"
     "/gav — обрати чергу ГАВ (аварійні відключення)\n"
-    "/settings — час нагадування\n/status — стан бота й свіжість даних\n"
+    "/settings — час нагадування і які інтервали сповіщати\n/status — стан бота й свіжість даних\n"
     "/pause — призупинити сповіщення\n/resume — відновити\n/delete — видалити підписку"
 )
 
@@ -172,7 +175,8 @@ class Application:
                                          render_day(schedule, day, queue) + "\n\n" + render_day(schedule, day + timedelta(days=1), queue), now.timestamp())
                     if self.store.get(f"change:{chat_id}") == revision:
                         self.store.put(f"change:{chat_id}", None)
-                for key, text in due_events(schedule, now, subscriber["minutes"], subscriber["since"], queue):
+                for key, text in due_events(schedule, now, subscriber["minutes"], subscriber["since"], queue,
+                                            NOTIFY_MODES.get(subscriber["notify_mode"], NOTIFY_MODES["all"])):
                     current = self.store.subscriber(chat_id)
                     if current is None or not current["active"] or current["queue"] != queue:
                         break
@@ -273,10 +277,14 @@ class Application:
             elif len(words) == 2 and words[1] in {"15", "30"}:
                 self.store.reminder(chat_id, int(words[1]))
                 text = f"🔔 Нагадування за {words[1]} хв."
+            elif len(words) == 2 and words[1] in NOTIFY_MODES:
+                self.store.notify_mode(chat_id, words[1])
+                text = f"🔔 Сповіщення: {MODE_TEXT[words[1]]}."
             else:
                 text = (f"⚙️ Налаштування · {label}\n\nНагадування за {subscriber['minutes']} хв\n"
-                        f"Сповіщення: {'увімкнено' if subscriber['active'] else 'призупинено'}\n\n"
-                        "Оберіть час нагадування нижче.")
+                        f"Сповіщення: {'увімкнено' if subscriber['active'] else 'призупинено'}\n"
+                        f"Інтервали: {MODE_TEXT.get(subscriber['notify_mode'], MODE_TEXT['all'])}\n\n"
+                        "Оберіть час нагадування і які інтервали сповіщати нижче.")
         elif command == "/status":
             last = self.store.get("last_success")
             stamp = datetime.fromtimestamp(last, KYIV).strftime("%d.%m %H:%M:%S") if last else "ще немає"

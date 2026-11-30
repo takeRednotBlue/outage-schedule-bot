@@ -22,11 +22,17 @@ The application reads environment variables; it does not automatically load `.en
 
 Send `/start` or `/menu` to open the inline interface. View today's/tomorrow's schedule, the next outage, settings, and bot status by tapping buttons. Navigation edits the same message. Alerts also include menu buttons. A few emojis mark important notifications; the controls use short Ukrainian labels.
 
-To switch queues, tap **«🔢 ГПВ … · ГАВ …»** in the main menu. The picker has two tabs: **ГПВ** (hourly schedule, opened by default) and **ГАВ** (emergency outages). On the ГПВ tab, subqueues appear side by side (1.1 / 1.2, etc.); a checkmark shows the current selection. Tap **«Показати графік»** to view its schedule. Settings offer 15/30-minute reminder buttons, pause/resume, queue selection, and subscription deletion. Deletion through the inline menu requires confirmation. Use **«Головне меню»** to return at any time.
+To switch queues, tap **«🔢 ГПВ … · ГАВ …»** in the main menu. The picker has two tabs: **ГПВ** (hourly schedule, opened by default) and **ГАВ** (emergency outages). On the ГПВ tab, subqueues appear side by side (1.1 / 1.2, etc.); a checkmark shows the current selection. Tap **«Показати графік»** to view its schedule. Settings offer 15/30-minute reminder buttons, a notification mode («Усі» / «Без 🟡 можливих»), pause/resume, queue selection, and subscription deletion. Deletion through the inline menu requires confirmation. Use **«Головне меню»** to return at any time.
 
 Commands remain available: `/menu`, `/today`, `/tomorrow`, `/next`, `/queue`, `/gav`, `/settings 15`, `/settings 30`, `/status`, `/pause`, `/resume`, `/delete`. The explicit `/delete` command still deletes immediately. Resuming preserves the selected queue and reminder lead time. `/next` includes an ongoing interval. Only the Mykolaiv provider is supported.
 
 Send `/queue` to open the queue buttons, or `/queue 2.1` (for example) to select one directly. Each user has one independent selection: `/today`, `/tomorrow`, `/next`, `/status`, reminders, and schedule-change notices all use it. Changing queues preserves reminder timing and pause state, clears pending change notices for the previous queue, and skips reminders whose due time predates the selection. Existing subscriptions migrate automatically to queue 5.1 without losing their settings. Queue names and IDs are refreshed from the operator's catalog; before the first successful fetch, `/queue` offers the known 1.1–6.2 choices. A missing queue never silently falls back to another queue's schedule. Older buttons are checked against the current catalog; deleted subscriptions are not recreated by navigation or queue-selection buttons.
+
+### Status circles and notification mode
+
+Every interval line starts with a circle: 🔴 for `OFF` (scheduled) and `SURE_OFF` (operator-reported current outage), 🟡 for `PROBABLY_OFF` (possible outage). There is no circle for periods with power. Circles appear in schedules, `/next`, reminders, start/end messages, and change notices.
+
+The notification mode is per user and set in Settings (or `/settings all`, `/settings no_probable`). «Усі» (default) announces every interval. «Без 🟡 можливих» skips the reminder, start, and end messages for possible outages. Schedule-change notices, ГАВ notices, and warnings are not filtered, and `/today`, `/tomorrow`, `/next` always show every interval. In «Без 🟡 можливих», when a 🔴 interval is directly followed by a 🟡 one, the end of the 🔴 interval is announced; between two 🔴 intervals there is still no end message.
 
 ### ГАВ (emergency outages)
 

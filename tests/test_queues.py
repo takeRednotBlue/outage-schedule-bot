@@ -32,11 +32,14 @@ class QueueMigrationTests(unittest.TestCase):
             row = store.subscriber(1)
             self.assertEqual((row["queue"], row["minutes"], row["active"], row["since"]), ("2.1", 15, 0, 200))
             self.assertIsNone(row["gav_queue"])
+            self.assertEqual(row["notify_mode"], "all")
+            store.notify_mode(1, "no_probable")
             store.select_gav_queue(1, "3(Р)", 0)
             store.db.close()
             store = Store(path)
             row = store.subscriber(1)
             self.assertEqual((row["gav_queue"], row["queue"], row["since"]), ("3(Р)", "2.1", 200))
+            self.assertEqual(row["notify_mode"], "no_probable")
             store.db.close()
 
 
