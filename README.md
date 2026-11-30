@@ -32,7 +32,7 @@ Send `/queue` to open the queue buttons, or `/queue 2.1` (for example) to select
 
 Every interval line starts with a circle: 🔴 for `OFF` (scheduled) and `SURE_OFF` (operator-reported current outage), 🟡 for `PROBABLY_OFF` (possible outage). There is no circle for periods with power. Circles appear in schedules, `/next`, reminders, start/end messages, and change notices.
 
-The notification mode is per user and set in Settings (or `/settings all`, `/settings no_probable`). «Усі» (default) announces every interval. «Без 🟡 можливих» skips the reminder, start, and end messages for possible outages. Schedule-change notices, ГАВ notices, and warnings are not filtered, and `/today`, `/tomorrow`, `/next` always show every interval. In «Без 🟡 можливих», when a 🔴 interval is directly followed by a 🟡 one, the end of the 🔴 interval is announced; between two 🔴 intervals there is still no end message.
+The notification mode is per user and set in Settings (or `/settings all`, `/settings no_probable`). «Усі» (default) announces every interval. «Без 🟡 можливих» skips the reminder, start, and end messages for possible outages. Schedule-change notices, ГАВ notices, and warnings are not filtered, and `/today`, `/tomorrow`, `/next` always show every interval. In «Без 🟡 можливих», when a 🔴 interval is directly followed by a 🟡 one, the end of the 🔴 interval is announced; between two 🔴 intervals there is still no end message. Switching to «Усі» while a 🟡 interval is already running (and its start is too old to catch up) produces no end message for it.
 
 ### ГАВ (emergency outages)
 

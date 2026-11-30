@@ -68,6 +68,29 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
         self.store.notify_mode(123, "no_probable")
         await self.app.notify()
         self.bot.send_message.assert_not_awaited()
+        self.store.notify_mode(123, "all")  # Control: «Усі» does announce this end.
+        await self.app.notify()
+        self.assertIn("завершився", self.bot.send_message.call_args.args[1])
+
+    async def test_switch_to_all_mid_possible_interval_sends_no_orphan_end(self):
+        # A 🟡 interval that started long ago and whose end is due now: nobody announced its start.
+        self.store.notify_mode(123, "no_probable")
+        self.possible(self.now - timedelta(hours=1), self.now - timedelta(seconds=10))
+        self.app.screen(123, "/settings", ["all"])
+        await self.app.notify()
+        self.bot.send_message.assert_not_awaited()
+
+    async def test_end_announced_when_possible_follows_in_no_probable(self):
+        day = {self.now.astimezone(KYIV).date()}
+        self.store.put("schedule", Schedule([
+            Interval(self.now - timedelta(hours=1), self.now - timedelta(seconds=10), "OFF"),
+            Interval(self.now - timedelta(seconds=10), self.now + timedelta(hours=1), "PROBABLY_OFF")], day).to_json())
+        self.store.notify_mode(123, "no_probable")
+        await self.app.notify()
+        texts = [c.args[1] for c in self.bot.send_message.call_args_list]
+        self.assertEqual(len(texts), 1)
+        self.assertIn("завершився", texts[0])
+        self.assertIn("🔴", texts[0])
 
     async def test_failed_delivery_is_retried(self):
         self.bot.send_message.side_effect = RuntimeError("transient")

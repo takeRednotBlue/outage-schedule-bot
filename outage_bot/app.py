@@ -33,7 +33,8 @@ HELP_TEXT = (
     "Налаштування\n"
     "/queue — обрати чергу ГПВ\n"
     "/gav — обрати чергу ГАВ (аварійні відключення)\n"
-    "/settings — час нагадування і які інтервали сповіщати\n/status — стан бота й свіжість даних\n"
+    "/settings — час нагадування і які інтервали сповіщати\n"
+    "/settings all — усі інтервали, /settings no_probable — без 🟡 можливих\n/status — стан бота й свіжість даних\n"
     "/pause — призупинити сповіщення\n/resume — відновити\n/delete — видалити підписку"
 )
 
@@ -278,8 +279,16 @@ class Application:
                 self.store.reminder(chat_id, int(words[1]))
                 text = f"🔔 Нагадування за {words[1]} хв."
             elif len(words) == 2 and words[1] in NOTIFY_MODES:
+                old = NOTIFY_MODES.get(subscriber["notify_mode"], NOTIFY_MODES["all"])
+                added = NOTIFY_MODES[words[1]] - old
+                # Newly followed intervals whose start message is past its catch-up window
+                # must not produce an end message out of nowhere.
+                for interval in (schedule.intervals if schedule and added else []):
+                    if (interval.kind in added and now - interval.start > timedelta(minutes=5)
+                            and now - interval.end <= timedelta(minutes=5)):
+                        self.store.mark(chat_id, f"queue:{queue}:{interval.key}:end", now.timestamp())
                 self.store.notify_mode(chat_id, words[1])
-                text = f"🔔 Сповіщення: {MODE_TEXT[words[1]]}."
+                text = f"🔔 Інтервали: {MODE_TEXT[words[1]]}."
             else:
                 text = (f"⚙️ Налаштування · {label}\n\nНагадування за {subscriber['minutes']} хв\n"
                         f"Сповіщення: {'увімкнено' if subscriber['active'] else 'призупинено'}\n"

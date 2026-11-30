@@ -46,6 +46,11 @@ class InlineMenuTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([b.text for b in keyboard.inline_keyboard[1]], ["1.1", "1.2"])
         self.assertEqual(buttons(keyboard)["ui:queue:5.1"], "✓ 5.1")
 
+    async def test_help_lists_mode_arguments(self):
+        text, _ = self.app.screen(1, "/help")
+        self.assertIn("/settings all", text)
+        self.assertIn("/settings no_probable", text)
+
     async def test_main_menu_combines_queues(self):
         _, kb = self.app.screen(1, "/menu")
         self.assertEqual(buttons(kb)["ui:queue"], "🔢 ГПВ 5.1 · ГАВ —")
@@ -129,7 +134,7 @@ class InlineMenuTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(buttons(kb)["ui:settings:no_probable"], "Без 🟡 можливих")
         await self.click("ui:settings:no_probable")
         self.assertEqual(self.store.subscriber(1)["notify_mode"], "no_probable")
-        self.assertIn("без 🟡 можливих", self.edited().args[0])
+        self.assertIn("🔔 Інтервали: без 🟡 можливих.", self.edited().args[0])
         self.assertEqual(buttons(self.edited().kwargs["reply_markup"])["ui:settings:no_probable"], "✓ Без 🟡 можливих")
         await self.click("ui:settings:foo")
         self.assertEqual(self.store.subscriber(1)["notify_mode"], "no_probable")
