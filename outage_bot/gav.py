@@ -33,7 +33,9 @@ def parse_gav_catalog(rows: list) -> tuple[dict[str, int], set[str]]:
 
 
 def next_episodes(previous: dict, enabled: set[str], catalog: dict, now: float) -> dict:
-    episodes = {}
+    # Names missing from this catalog keep their episode unchanged: a queue that briefly
+    # disappears mid-cut and returns still on is the same cut, not a new one.
+    episodes = {name: e for name, e in previous.items() if name not in catalog}
     for name in catalog:
         before = previous.get(name)
         if name in enabled:

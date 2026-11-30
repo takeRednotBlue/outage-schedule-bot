@@ -32,7 +32,7 @@ class QueueMigrationTests(unittest.TestCase):
             row = store.subscriber(1)
             self.assertEqual((row["queue"], row["minutes"], row["active"], row["since"]), ("2.1", 15, 0, 200))
             self.assertIsNone(row["gav_queue"])
-            store.select_gav_queue(1, "3(Р)")
+            store.select_gav_queue(1, "3(Р)", 0)
             store.db.close()
             store = Store(path)
             row = store.subscriber(1)

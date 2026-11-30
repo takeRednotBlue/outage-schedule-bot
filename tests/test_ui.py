@@ -49,7 +49,7 @@ class InlineMenuTests(unittest.IsolatedAsyncioTestCase):
     async def test_main_menu_combines_queues(self):
         _, kb = self.app.screen(1, "/menu")
         self.assertEqual(buttons(kb)["ui:queue"], "🔢 ГПВ 5.1 · ГАВ —")
-        self.store.select_gav_queue(1, "3(Р)")
+        self.store.select_gav_queue(1, "3(Р)", 0)
         _, kb = self.app.screen(1, "/menu")
         self.assertEqual(buttons(kb)["ui:queue"], "🔢 ГПВ 5.1 · ГАВ 3(Р)")
 

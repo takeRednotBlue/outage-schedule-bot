@@ -44,7 +44,10 @@ class GavCatalogTests(unittest.TestCase):
         self.assertEqual(e3["3"], {"id": 100, "active": False, "ended": 300})
         self.assertEqual(next_episodes(e3, set(), cat, 400), e3)
         self.assertEqual(next_episodes(e3, {"3"}, cat, 500)["3"]["id"], 500)
-        self.assertNotIn("3", next_episodes(e3, set(), {"4": 4}, 600))
+        # A queue briefly missing from the catalog keeps its episode, so its return is not a new cut.
+        e5 = next_episodes(e1, set(), {"4": 4}, 600)
+        self.assertEqual(e5["3"], e1["3"])
+        self.assertEqual(next_episodes(e5, {"3"}, cat, 700)["3"], e1["3"])
 
     def test_sort_key_and_defaults(self):
         self.assertEqual(sorted(["10", "2(Р)", "2", "1"], key=gav_sort_key), ["1", "2", "2(Р)", "10"])
@@ -100,7 +103,7 @@ class GavNotifyTests(unittest.IsolatedAsyncioTestCase):
         self.bot = AsyncMock()
         self.app = Application(self.bot, None, self.store)
         self.store.subscribe(1, 0)
-        self.store.select_gav_queue(1, "3")
+        self.store.select_gav_queue(1, "3", 0)
         self.store.put("queues", {"5.1": 24})
         self.store.put("gav_queues", {"3": 3, "4": 4})
         self.store.put("schedules", {"5.1": Schedule(
@@ -172,15 +175,57 @@ class GavNotifyTests(unittest.IsolatedAsyncioTestCase):
     async def test_switching_gav_mid_episode(self):
         self.episode(True)
         await self.app.notify()
-        self.store.select_gav_queue(1, "4")
+        self.store.select_gav_queue(1, "4", 0)
         await self.app.notify()
         texts = self.sent()
         self.assertEqual(len(texts), 2)
         self.assertNotIn("завершено", texts[1])
         self.assertIn("Початок інтервалу", texts[1])
 
+    async def test_switching_back_after_end_sends_no_late_off(self):
+        self.episode(True)
+        await self.app.notify()
+        self.store.select_gav_queue(1, "4", self.now.timestamp() + 60)
+        self.episode(False, ended=self.now.timestamp() + 120)
+        await self.app.notify()
+        self.store.select_gav_queue(1, "3", self.now.timestamp() + 3600)
+        await self.app.notify()
+        self.assertFalse(any("завершено" in t for t in self.sent()))
+
+    async def test_long_episode_on_notice_survives_weekly_prune(self):
+        self.episode(True)
+        await self.app.notify()
+        self.store.prune(self.now.timestamp() + 8 * 86400)
+        await self.app.notify()
+        self.assertEqual(len([t for t in self.sent() if "🚨" in t]), 1)
+
+    async def test_queue_returning_mid_cut_keeps_episode(self):
+        self.episode(True)
+        await self.app.notify()
+        self.store.put("gav_queues", {"4": 4})
+        await self.app.notify()
+        self.store.put("gav_queues", {"3": 3, "4": 4})
+        await self.app.notify()
+        self.assertEqual(len([t for t in self.sent() if "🚨" in t]), 1)
+
+    async def test_unavailable_warning_repeats_after_queue_returns(self):
+        self.store.put("gav_queues", {"4": 4})
+        await self.app.notify()
+        self.store.put("gav_queues", {"3": 3, "4": 4})
+        await self.app.notify()
+        self.store.put("gav_queues", {"4": 4})
+        await self.app.notify()
+        self.assertEqual(len([t for t in self.sent() if "недоступна" in t]), 2)
+
+    async def test_selecting_active_queue_says_active_now(self):
+        self.store.select_gav_queue(1, None, 0)
+        self.episode(True)
+        text = self.app.screen(1, "/gav", ["3"])[0]
+        self.assertIn("Черга ГАВ 3 зараз активна", text)
+        self.assertNotIn("повідомить, коли", text)
+
     async def test_missing_gav_queue_warns_once_and_gpv_continues(self):
-        self.store.select_gav_queue(1, "7")
+        self.store.select_gav_queue(1, "7", 0)
         await self.app.notify()
         await self.app.notify()
         texts = self.sent()
@@ -211,7 +256,7 @@ class GavNotifyTests(unittest.IsolatedAsyncioTestCase):
         self.store.put("gav_episodes", {})
         self.assertIn("ГАВ: 3 · неактивна", self.app.screen(1, "/status")[0])
         self.assertFalse(self.app.screen(1, "/today")[0].startswith("🚨"))
-        self.store.select_gav_queue(1, None)
+        self.store.select_gav_queue(1, None, 0)
         self.assertIn("ГАВ: не обрано", self.app.screen(1, "/status")[0])
         self.assertIn("ГПВ 5.1 · ГАВ —", self.app.screen(1, "/settings")[0])
 

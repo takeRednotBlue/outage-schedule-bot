@@ -29,6 +29,9 @@ class Store:
         if "gav_queue" not in columns:
             with self.db:
                 self.db.execute("ALTER TABLE subscribers ADD COLUMN gav_queue TEXT")  # NULL: not watching ГАВ
+        if "gav_since" not in columns:
+            with self.db:
+                self.db.execute("ALTER TABLE subscribers ADD COLUMN gav_since REAL NOT NULL DEFAULT 0")
 
     def subscribe(self, chat_id: int, now: float):
         with self.db:
@@ -54,9 +57,9 @@ class Store:
             self.db.execute("UPDATE subscribers SET queue=?, since=? WHERE chat_id=?", (queue, now, chat_id))
             self.db.execute("DELETE FROM state WHERE key=?", (f"change:{chat_id}",))
 
-    def select_gav_queue(self, chat_id, queue):
+    def select_gav_queue(self, chat_id, queue, now):
         with self.db:
-            self.db.execute("UPDATE subscribers SET gav_queue=? WHERE chat_id=?", (queue, chat_id))
+            self.db.execute("UPDATE subscribers SET gav_queue=?, gav_since=? WHERE chat_id=?", (queue, now, chat_id))
 
     def forget(self, chat_id):
         with self.db:
@@ -87,10 +90,16 @@ class Store:
     def delivered(self, chat_id, event):
         return self.db.execute("SELECT 1 FROM delivered WHERE chat_id=? AND event=?", (chat_id, event)).fetchone() is not None
 
+    def unmark(self, chat_id, event):
+        with self.db:
+            self.db.execute("DELETE FROM delivered WHERE chat_id=? AND event=?", (chat_id, event))
+
     def mark(self, chat_id, event, now):
         with self.db:
             self.db.execute("INSERT OR IGNORE INTO delivered VALUES (?, ?, ?)", (chat_id, event, now))
 
     def prune(self, now):
         with self.db:
-            self.db.execute("DELETE FROM delivered WHERE sent < ?", (now - 7 * 86400,))
+            # ГАВ on/off records live as long as an episode can, so a long cut is not re-announced.
+            self.db.execute("DELETE FROM delivered WHERE sent < ? AND event NOT LIKE 'gav:%'", (now - 7 * 86400,))
+            self.db.execute("DELETE FROM delivered WHERE sent < ? AND event LIKE 'gav:%'", (now - 90 * 86400,))

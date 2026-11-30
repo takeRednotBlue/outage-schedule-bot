@@ -138,7 +138,12 @@ class Application:
                 if gav and gav_catalog is not None and gav not in gav_catalog:
                     await self.send_once(chat_id, f"gav-unavailable:{gav}",
                                          f"⚠️ Черга ГАВ {gav} недоступна.\nОберіть іншу кнопкою нижче.", now.timestamp())
-                elif episode := self.gav_episode(subscriber):
+                    episode = None
+                else:
+                    if gav:
+                        self.store.unmark(chat_id, f"gav-unavailable:{gav}")  # Warn again if it disappears later.
+                    episode = self.gav_episode(subscriber)
+                if episode:
                     key = f"gav:{gav}:{episode['id']}"
                     if episode["active"]:
                         # ГПВ stays silent (pending change notices too) while this user's ГАВ queue is on.
@@ -146,8 +151,9 @@ class Application:
                                              f"🚨 Аварійне відключення (ГАВ)\nЧерга ГАВ {gav} — оператор позначив її як активну.\n"
                                              f"Нагадування за графіком ГПВ (черга {queue}) призупинено.", now.timestamp())
                         continue
-                    # No late "ended" notice for users who paused through the end, or never got "on".
-                    if episode["ended"] >= subscriber["since"] and self.store.delivered(chat_id, key + ":on"):
+                    # No late "ended" notice for users who paused or picked this queue after it ended, or never got "on".
+                    if (episode["ended"] >= max(subscriber["since"], subscriber["gav_since"])
+                            and self.store.delivered(chat_id, key + ":on")):
                         text = (f"✅ ГАВ черги {gav} завершено\n"
                                 f"Нагадування за графіком ГПВ (черга {queue}) відновлено.")
                         current = next((i for i in schedule.intervals if i.start <= now < i.end), None) if schedule else None
@@ -245,12 +251,15 @@ class Application:
             elif subscriber is None:
                 text = "Спочатку увімкніть сповіщення, потім оберіть чергу."
             elif words[1] in {"off", "none"}:
-                self.store.select_gav_queue(chat_id, None)
+                self.store.select_gav_queue(chat_id, None, now.timestamp())
                 text = "Черга ГАВ не обрана.\nСповіщення про аварійні відключення вимкнено."
             else:
-                self.store.select_gav_queue(chat_id, words[1])
-                text = (f"✅ Обрано чергу ГАВ {words[1]}\n\n"
-                        "Бот повідомить, коли оператор позначить її активною.")
+                self.store.select_gav_queue(chat_id, words[1], now.timestamp())
+                text = f"✅ Обрано чергу ГАВ {words[1]}\n\n"
+                if self.gav_active(self.store.subscriber(chat_id)):
+                    text += f"🚨 Черга ГАВ {words[1]} зараз активна. Нагадування за графіком ГПВ призупинено."
+                else:
+                    text += "Бот повідомить, коли оператор позначить її активною."
         elif command == "/delete":
             self.store.forget(chat_id)
             text = "Підписку та історію сповіщень видалено."
