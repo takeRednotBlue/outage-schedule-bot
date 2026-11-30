@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 import json
 from pathlib import Path
 import unittest
@@ -8,6 +8,7 @@ import httpx
 
 from outage_bot.app import Application
 from outage_bot.gav import DEFAULT_GAV, gav_sort_key, next_episodes, parse_gav_catalog
+from outage_bot.schedule import Interval, Schedule
 from outage_bot.storage import Store
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -88,6 +89,117 @@ class GavFetchTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 await self.app.fetch()
             self.assertEqual([self.store.get(k) for k in ("schedules", "gav_episodes", "last_success")], before)
+
+
+class GavNotifyTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.now = datetime(2026, 11, 16, 10, tzinfo=UTC)
+        self.clock = patch("outage_bot.app.datetime", wraps=datetime)
+        self.clock.start().now.return_value = self.now
+        self.store = Store(":memory:")
+        self.bot = AsyncMock()
+        self.app = Application(self.bot, None, self.store)
+        self.store.subscribe(1, 0)
+        self.store.select_gav_queue(1, "3")
+        self.store.put("queues", {"5.1": 24})
+        self.store.put("gav_queues", {"3": 3, "4": 4})
+        self.store.put("schedules", {"5.1": Schedule(
+            [Interval(self.now - timedelta(seconds=10), self.now + timedelta(hours=1), "OFF")],
+            {self.now.date()}).to_json()})
+        self.store.put("last_success", self.now.timestamp())
+
+    async def asyncTearDown(self):
+        self.clock.stop()
+        self.store.db.close()
+
+    def episode(self, active, ended=None, start=50):
+        self.store.put("gav_episodes", {"3": {"id": start, "active": active, "ended": ended}})
+
+    def sent(self, chat=1):
+        return [c.args[1] for c in self.bot.send_message.call_args_list if c.args[0] == chat]
+
+    async def test_active_gav_sends_on_and_suppresses_gpv(self):
+        self.episode(True)
+        self.store.put("change:1", "rev")
+        await self.app.notify()
+        await self.app.notify()
+        texts = self.sent()
+        self.assertEqual(len(texts), 1)
+        self.assertIn("🚨 Аварійне відключення (ГАВ)\nЧерга ГАВ 3 — оператор позначив її як активну.\n"
+                      "Нагадування за графіком ГПВ (черга 5.1) призупинено.", texts[0])
+        self.assertEqual(self.store.get("change:1"), "rev")
+
+    async def test_end_sends_off_then_gpv_resumes(self):
+        self.episode(True)
+        self.store.put("change:1", "rev")
+        await self.app.notify()
+        self.episode(False, ended=self.now.timestamp())
+        await self.app.notify()
+        texts = self.sent()[1:]
+        self.assertEqual(len(texts), 3)
+        self.assertIn("✅ ГАВ черги 3 завершено\nНагадування за графіком ГПВ (черга 5.1) відновлено.", texts[0])
+        self.assertIn("Зараз за графіком ГПВ:", texts[0])
+        self.assertIn("Графік змінився", texts[1])
+        self.assertIn("Початок інтервалу", texts[2])
+        await self.app.notify()
+        self.assertEqual(len(self.sent()), 4)
+
+    async def test_other_users_unaffected_and_unselected_gets_nothing(self):
+        self.episode(True)
+        self.store.subscribe(2, 0)
+        await self.app.notify()
+        texts = self.sent(2)
+        self.assertEqual(len(texts), 1)
+        self.assertIn("Початок інтервалу", texts[0])
+        self.assertNotIn("ГАВ", texts[0])
+
+    async def test_no_off_without_on(self):
+        self.episode(False, ended=self.now.timestamp())
+        await self.app.notify()
+        self.assertEqual(len(self.sent()), 1)
+        self.assertNotIn("ГАВ", self.sent()[0])
+
+    async def test_paused_through_end_gets_no_late_off(self):
+        self.episode(True)
+        await self.app.notify()
+        self.store.pause(1)
+        self.episode(False, ended=self.now.timestamp())
+        await self.app.notify()
+        self.store.subscribe(1, self.now.timestamp() + 3600)
+        await self.app.notify()
+        self.assertFalse(any("завершено" in t for t in self.sent()))
+
+    async def test_switching_gav_mid_episode(self):
+        self.episode(True)
+        await self.app.notify()
+        self.store.select_gav_queue(1, "4")
+        await self.app.notify()
+        texts = self.sent()
+        self.assertEqual(len(texts), 2)
+        self.assertNotIn("завершено", texts[1])
+        self.assertIn("Початок інтервалу", texts[1])
+
+    async def test_missing_gav_queue_warns_once_and_gpv_continues(self):
+        self.store.select_gav_queue(1, "7")
+        await self.app.notify()
+        await self.app.notify()
+        texts = self.sent()
+        self.assertEqual(len(texts), 2)
+        self.assertIn("⚠️ Черга ГАВ 7 недоступна.", texts[0])
+        self.assertIn("Початок інтервалу", texts[1])
+
+    async def test_paused_user_gets_nothing_during_gav(self):
+        self.episode(True)
+        self.store.pause(1)
+        await self.app.notify()
+        self.bot.send_message.assert_not_awaited()
+
+    async def test_stale_data_sends_no_gav_notice(self):
+        self.episode(True)
+        self.store.put("last_success", self.now.timestamp() - 10_000)
+        self.app.started = 0
+        await self.app.notify()
+        self.assertFalse(any("ГАВ" in t for t in self.sent()))
 
 
 if __name__ == "__main__":

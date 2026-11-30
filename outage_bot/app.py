@@ -100,6 +100,15 @@ class Application:
         self.store.put_many(updates)
         LOG.info("Schedule fetched for %s queues", len(schedules))
 
+    def gav_episode(self, subscriber):
+        """The selected ГАВ queue's latest episode, or None."""
+        gav = subscriber["gav_queue"] if subscriber else None
+        return self.store.get("gav_episodes", {}).get(gav) if gav else None
+
+    def gav_active(self, subscriber):
+        episode = self.gav_episode(subscriber)
+        return subscriber["gav_queue"] if episode and episode["active"] else None
+
     async def send_once(self, chat_id, key, text, now):
         if self.store.delivered(chat_id, key):
             return
@@ -124,6 +133,27 @@ class Application:
                         await self.send_once(chat_id, f"stale:{self.store.get('last_success', 0)}",
                                              "⚠️ Не вдається оновити графік\n\nНагадування призупинено до отримання свіжих даних.", now.timestamp())
                     continue
+                gav = subscriber["gav_queue"]
+                gav_catalog = self.store.get("gav_queues")
+                if gav and gav_catalog is not None and gav not in gav_catalog:
+                    await self.send_once(chat_id, f"gav-unavailable:{gav}",
+                                         f"⚠️ Черга ГАВ {gav} недоступна.\nОберіть іншу кнопкою нижче.", now.timestamp())
+                elif episode := self.gav_episode(subscriber):
+                    key = f"gav:{gav}:{episode['id']}"
+                    if episode["active"]:
+                        # ГПВ stays silent (pending change notices too) while this user's ГАВ queue is on.
+                        await self.send_once(chat_id, key + ":on",
+                                             f"🚨 Аварійне відключення (ГАВ)\nЧерга ГАВ {gav} — оператор позначив її як активну.\n"
+                                             f"Нагадування за графіком ГПВ (черга {queue}) призупинено.", now.timestamp())
+                        continue
+                    # No late "ended" notice for users who paused through the end, or never got "on".
+                    if episode["ended"] >= subscriber["since"] and self.store.delivered(chat_id, key + ":on"):
+                        text = (f"✅ ГАВ черги {gav} завершено\n"
+                                f"Нагадування за графіком ГПВ (черга {queue}) відновлено.")
+                        current = next((i for i in schedule.intervals if i.start <= now < i.end), None) if schedule else None
+                        if current:
+                            text += f"\n\nЗараз за графіком ГПВ:\n{describe(current)}"
+                        await self.send_once(chat_id, key + ":off", text, now.timestamp())
                 if schedule is None:
                     await self.send_once(chat_id, f"queue-unavailable:{queue}",
                                          f"⚠️ Графік черги {queue} недоступний.\nОберіть іншу чергу кнопкою нижче.", now.timestamp())
