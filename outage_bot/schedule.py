@@ -11,6 +11,8 @@ STATUS_LABELS = {
     "SURE_OFF": "Актуальне відключення за даними оператора",
 }
 STATUS_ICONS = {"OFF": "🔴", "SURE_OFF": "🔴", "PROBABLY_OFF": "🟡"}
+# When the provider sends several rows for one slot, the most severe one wins.
+SEVERITY = {"PROBABLY_OFF": 0, "OFF": 1, "SURE_OFF": 2}
 
 
 def transition_day(day: date) -> bool:
@@ -57,7 +59,7 @@ def parse_schedule(active: list, slots: list, queue_id: int = 24) -> Schedule:
     if not isinstance(active, list) or not isinstance(slots, list):
         raise ValueError("Expected provider arrays")
     slot_map = {s["id"]: (time.fromisoformat(s["start"]), time.fromisoformat(s["end"])) for s in slots}
-    intervals = set()
+    slot_kinds: dict[tuple[date, int], str] = {}
     days = set()
     for schedule in active:
         day = timestamp(schedule["from"]).astimezone(KYIV).date()
@@ -68,13 +70,21 @@ def parse_schedule(active: list, slots: list, queue_id: int = 24) -> Schedule:
             kind = row["type"]
             if kind not in STATUS_LABELS:
                 raise ValueError(f"Unknown outage type: {kind}")
-            start_time, end_time = slot_map[row["time_series_id"]]
-            start = datetime.combine(day, start_time, KYIV).astimezone(UTC)
-            end_day = day + timedelta(days=1) if end_time <= start_time else day
-            end = datetime.combine(end_day, end_time, KYIV).astimezone(UTC)
-            if end <= start:
-                raise ValueError("Invalid interval")
-            intervals.add(Interval(start, end, kind))
+            slot = row["time_series_id"]
+            if slot not in slot_map:
+                raise KeyError(f"Unknown time slot: {slot}")
+            seen = slot_kinds.get((day, slot))
+            if seen is None or SEVERITY[kind] > SEVERITY[seen]:
+                slot_kinds[(day, slot)] = kind
+    intervals = set()
+    for (day, slot), kind in slot_kinds.items():
+        start_time, end_time = slot_map[slot]
+        start = datetime.combine(day, start_time, KYIV).astimezone(UTC)
+        end_day = day + timedelta(days=1) if end_time <= start_time else day
+        end = datetime.combine(end_day, end_time, KYIV).astimezone(UTC)
+        if end <= start:
+            raise ValueError("Invalid interval")
+        intervals.add(Interval(start, end, kind))
     merged: list[Interval] = []
     for interval in sorted(intervals):
         if merged and merged[-1].kind == interval.kind and merged[-1].end == interval.start:

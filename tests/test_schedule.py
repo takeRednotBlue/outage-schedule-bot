@@ -44,6 +44,15 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(result.intervals[1].end - result.intervals[1].start, timedelta(hours=1))
         self.assertIn("Актуальне відключення за даними оператора", describe(result.intervals[1]))
 
+    def test_duplicate_slot_keeps_most_severe_status(self):
+        # Provider sends OFF and SURE_OFF for the same slot (seen 2026-12-08, queues 2.2/5.2).
+        result = self.schedule([(24, 12, "OFF"), (24, 13, "OFF"), (24, 14, "OFF"),
+                                (24, 14, "SURE_OFF"), (24, 15, "PROBABLY_OFF"), (24, 15, "OFF")])
+        self.assertEqual([(i.start.strftime("%H:%M"), i.end.strftime("%H:%M"), i.kind)
+                          for i in result.intervals],
+                         [("03:30", "04:30", "OFF"), ("04:30", "05:00", "SURE_OFF"),
+                          ("05:00", "05:30", "OFF")])
+
     def test_merge_midnight_and_queue_filter(self):
         result = self.schedule([(24, 47, "OFF"), (24, 48, "OFF"), (25, 1, "OFF")])
         self.assertEqual(result.intervals, [Interval(datetime(2026, 11, 14, 21, tzinfo=UTC),
