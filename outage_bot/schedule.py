@@ -7,7 +7,8 @@ from zoneinfo import ZoneInfo
 LOG = logging.getLogger(__name__)
 
 KYIV = ZoneInfo("Europe/Kyiv")
-SOURCE = "https://off.energy.mk.ua/"
+# Bare domain: Telegram still links it, and it does not wrap on narrow phones.
+SOURCE = "off.energy.mk.ua"
 STATUS_LABELS = {
     "OFF": "Відключення за графіком",
     "PROBABLY_OFF": "Електропостачання можливе",
@@ -17,7 +18,9 @@ STATUS_LABELS = {
 STATUS_ICONS = {"OFF": "🔴", "SURE_OFF": "🔴", "POSSIBLE_OUTAGE": "🟡", "PROBABLY_OFF": "🟠"}
 # Legend for the day view, one entry per icon, in display order.
 POWER_ON = "🟢"
-ICON_LEGEND = {"🔴": "відключення", "🟡": "можливе відключення", "🟠": "світло може бути", POWER_ON: "світло є"}
+# Short labels so each legend line fits a phone screen (about 31 characters).
+ICON_LEGEND = {"🔴": "відключення", POWER_ON: "світло є", "🟡": "можливе", "🟠": "світло можливе"}
+EDGE = 30  # Minutes; the operator's 🟠 edges around 🔴 blocks are normally half-hour slots.
 DEFINITE = {"OFF", "SURE_OFF"}
 # When the provider sends several rows for one slot, the most severe one wins.
 # POSSIBLE_OUTAGE is a background layer the operator sends under other statuses
@@ -135,10 +138,17 @@ class _Row:
     start: datetime  # Span including attached 🟠 edges, used for gaps, ▶ and hiding.
     end: datetime
     text: str
+    edges: tuple[int, int] = (0, 0)  # Minutes of 🟠 attached before and after.
+
+
+def _edge_text(before: int, after: int) -> str:
+    if before and after:
+        return f"±{before}" if before == after else f"−{before} +{after}"
+    return f"−{before}" if before else f"+{after}"
 
 
 def _rows(parts: list[tuple[datetime, datetime, str]], day: date) -> list[_Row]:
-    """One row per interval; 🟠 edges touching a 🔴 interval join that row."""
+    """One row per interval; 🟠 edges touching a 🔴 interval join that row as minutes."""
     rows, used = [], set()
     for n, (a, b, kind) in enumerate(parts):
         if n in used:
@@ -146,35 +156,38 @@ def _rows(parts: list[tuple[datetime, datetime, str]], day: date) -> list[_Row]:
         text = f"{STATUS_ICONS[kind]} {_clock(a, day)}–{_clock(b, day)}"
         start, end = a, b
         if kind in DEFINITE:
-            edges = []
             if n and n - 1 not in used and parts[n - 1][2] == "PROBABLY_OFF" and parts[n - 1][1] == a:
                 # The edge before was emitted as its own row; take it back.
                 rows.pop()
                 start = parts[n - 1][0]
-                edges.append(f"з {_clock(start, day)}")
             if n + 1 < len(parts) and parts[n + 1][2] == "PROBABLY_OFF" and parts[n + 1][0] == b:
                 used.add(n + 1)
                 end = parts[n + 1][1]
-                edges.append(f"до {_clock(end, day)}")
-            if edges:
-                text += "  ·🟠 " + ", ".join(edges)
+            edges = (int((a - start).total_seconds()) // 60, int((end - b).total_seconds()) // 60)
+            if any(edges):
+                text += f"  🟠 {_edge_text(*edges)}"
+            rows.append(_Row(start, end, text, edges))
+            continue
         rows.append(_Row(start, end, text))
     return rows
 
 
 def day_view(schedule: Schedule, day: date, queue: str = "5.1",
-             now: datetime | None = None) -> tuple[str, list[str]]:
-    """The day's schedule without legend, and the icons it uses (for the legend)."""
-    header = f"📅 {queue} · {day:%d.%m} (Київ)"
+             now: datetime | None = None) -> tuple[str, dict[str, str]]:
+    """The day's schedule without legend, and the legend entries it needs (icon -> label)."""
+    header = f"📅 {queue} · "
+    today = now.astimezone(KYIV).date() if now is not None else None
+    relative = {today: "сьогодні", today + timedelta(days=1): "завтра"}.get(day) if today else None
+    header += f"{relative}, {day:%d.%m}" if relative else f"{day:%d.%m}"
     if day not in schedule.days:
-        return f"{header}\n\nГрафік ще не опубліковано або недоступний.", []
+        return f"{header}\n\nГрафік ще не опубліковано або недоступний.", {}
     start = datetime.combine(day, time.min, KYIV).astimezone(UTC)
     end = datetime.combine(day + timedelta(days=1), time.min, KYIV).astimezone(UTC)
     # Clip to the day so cross-midnight intervals read 00:00/24:00 and totals stay per day.
     parts = [(max(i.start, start), min(i.end, end), i.kind)
              for i in schedule.intervals if i.start < end and i.end > start]
     if not parts:
-        return f"{header}\n\nУ публікації немає інтервалів відключення для цієї черги.", []
+        return f"{header}\n\nУ публікації немає інтервалів відключення для цієї черги.", {}
     totals: dict[str, timedelta] = {}
     for a, b, kind in parts:
         totals[STATUS_ICONS[kind]] = totals.get(STATUS_ICONS[kind], timedelta()) + (b - a)
@@ -186,9 +199,12 @@ def day_view(schedule: Schedule, day: date, queue: str = "5.1",
         cursor = row.end
     if cursor < end:
         rows.append(_Row(cursor, end, f"{POWER_ON} {_clock(cursor, day)}–24:00"))
-    icons = {r.text.split(" ")[0] for r in rows}
-    if any("·🟠" in r.text for r in rows):
-        icons.add("🟠")
+    entries = {r.text.split(" ")[0]: "" for r in rows}
+    edge_minutes = {m for r in rows for m in r.edges if m}
+    if edge_minutes:
+        # Only attached edges: explain the ± notation; any standalone 🟠 row: the plain label.
+        entries.setdefault("🟠", f"межі ±{EDGE} хв" if edge_minutes == {EDGE} else "межі ± хв")
+    legend_entries = {icon: entries[icon] or ICON_LEGEND[icon] for icon in ICON_LEGEND if icon in entries}
     lines = []
     if now is not None:
         past = [r for r in rows if r.end <= now]
@@ -198,27 +214,32 @@ def day_view(schedule: Schedule, day: date, queue: str = "5.1",
         if not rows:
             lines.append("На сьогодні інтервалів більше немає.")
     lines += [("▶ " if now is not None and r.start <= now < r.end else "") + r.text for r in rows]
-    summary = [f"{label}: {_duration(totals[icon])}"
-               for icon, label in (("🔴", "Без світла"), ("🟡", "можливо ще")) if icon in totals]
+    summary = " · ".join(f"{icon} {_duration(totals[icon])}" for icon in ("🔴", "🟡") if icon in totals)
     text = f"{header}\n\n" + "\n".join(lines)
     if summary:
-        text += "\n\n" + " · ".join(summary)
-    return text, [icon for icon in ICON_LEGEND if icon in icons]
+        text += "\n\n" + summary
+    return text, legend_entries
 
 
-def legend(icons: list[str]) -> str:
-    entries = [f"{icon} {ICON_LEGEND[icon]}" for icon in ICON_LEGEND if icon in icons]
-    return "\n".join("  ".join(entries[n:n + 2]) for n in range(0, len(entries), 2))
+def legend(entries: dict[str, str]) -> str:
+    # Pairs chosen so each line fits a phone screen: 🔴 with 🟢, 🟡 with 🟠.
+    lines = [" · ".join(f"{icon} {entries[icon]}" for icon in pair if icon in entries)
+             for pair in (("🔴", POWER_ON), ("🟡", "🟠"))]
+    return "\n".join(line for line in lines if line)
 
 
 def render_day(schedule: Schedule, day: date, queue: str = "5.1", now: datetime | None = None) -> str:
-    text, icons = day_view(schedule, day, queue, now)
-    return text + (f"\n{legend(icons)}" if icons else "")
+    text, entries = day_view(schedule, day, queue, now)
+    return text + (f"\n{legend(entries)}" if entries else "")
 
 
 def render_days(schedule: Schedule, days: list[date], queue: str, now: datetime | None = None) -> str:
     """Several days with one shared legend at the bottom (used by change notices)."""
     views = [day_view(schedule, day, queue, now) for day in days]
-    icons = {icon for _, used in views for icon in used}
+    entries: dict[str, str] = {}
+    for _, used in views:
+        for icon, label in used.items():
+            # Days disagreeing on the 🟠 wording fall back to the generic label.
+            entries[icon] = label if entries.get(icon, label) == label else ICON_LEGEND[icon]
     text = "\n\n".join(view for view, _ in views)
-    return text + (f"\n\n{legend(list(icons))}" if icons else "")
+    return text + (f"\n\n{legend(entries)}" if entries else "")
