@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 from outage_bot.engine import due_events
-from outage_bot.schedule import Interval, Schedule, describe, parse_schedule, render_day
+from outage_bot.schedule import KYIV, Interval, Schedule, describe, parse_schedule, render_day, render_days
 from outage_bot.storage import Store
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -58,15 +58,90 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(result.intervals, [Interval(datetime(2026, 11, 14, 21, tzinfo=UTC),
                                                     datetime(2026, 11, 14, 22, tzinfo=UTC), "OFF")])
 
+    def test_live_response_with_possible_outage(self):
+        # 2026-12-18: the operator added POSSIBLE_OUTAGE, sent under other statuses for the same slot.
+        result = parse_schedule(json.loads((ROOT / "active_2026-12-18.json").read_text()), self.slots)
+        self.assertEqual(result.days, {date(2026, 12, 18)})
+        self.assertEqual(
+            [(i.start.astimezone(KYIV).strftime("%H:%M"), i.end.astimezone(KYIV).strftime("%H:%M"), i.kind)
+             for i in result.intervals],
+            [("00:00", "01:30", "OFF"), ("01:30", "02:00", "PROBABLY_OFF"),
+             ("04:00", "08:00", "POSSIBLE_OUTAGE"),
+             ("10:00", "10:30", "PROBABLY_OFF"), ("10:30", "13:30", "OFF"), ("13:30", "14:00", "PROBABLY_OFF"),
+             ("16:00", "18:00", "POSSIBLE_OUTAGE"),
+             ("18:00", "18:30", "PROBABLY_OFF"), ("18:30", "19:30", "OFF"), ("19:30", "20:00", "PROBABLY_OFF"),
+             ("22:00", "22:30", "PROBABLY_OFF"), ("22:30", "23:30", "OFF"), ("23:30", "00:00", "PROBABLY_OFF")])
+        self.assertEqual(render_day(result, date(2026, 12, 18)), "\n".join([
+            "📅 5.1 · 18.12 (Київ)", "",
+            "🔴 00:00–01:30  ·🟠 до 02:00", "🟢 02:00–04:00", "🟡 04:00–08:00", "🟢 08:00–10:00",
+            "🔴 10:30–13:30  ·🟠 з 10:00, до 14:00", "🟢 14:00–16:00", "🟡 16:00–18:00",
+            "🔴 18:30–19:30  ·🟠 з 18:00, до 20:00", "🟢 20:00–22:00",
+            "🔴 22:30–23:30  ·🟠 з 22:00, до 24:00", "",
+            "Без світла: 6:30 · можливо ще: 6:00",
+            "🔴 відключення  🟡 можливе відключення",
+            "🟠 світло може бути  🟢 світло є"]))
+
+    def test_today_hides_past_rows_and_marks_current(self):
+        result = parse_schedule(json.loads((ROOT / "active_2026-12-18.json").read_text()), self.slots)
+        # 10:15 falls in the 🟠 edge before the 10:30 🔴 block, so that whole row is current.
+        text = render_day(result, date(2026, 12, 18), now=datetime(2026, 12, 18, 10, 15, tzinfo=KYIV))
+        self.assertIn("⋯ минулі інтервали приховано (4)\n▶ 🔴 10:30–13:30  ·🟠 з 10:00, до 14:00\n🟢 14:00–16:00", text)
+        self.assertNotIn("04:00", text)
+        self.assertEqual(text.count("▶"), 1)
+        self.assertIn("Без світла: 6:30", text)  # Totals still cover the whole day.
+        late = render_day(result, date(2026, 12, 18), now=datetime(2026, 12, 19, 0, 5, tzinfo=KYIV))
+        self.assertIn("На сьогодні інтервалів більше немає.", late)
+
+    def test_power_on_gap_is_marked_current(self):
+        result = self.schedule([(24, 4, "OFF")])
+        text = render_day(result, date(2026, 11, 14), now=datetime(2026, 11, 14, 0, 30, tzinfo=KYIV))
+        self.assertIn("▶ 🟢 00:00–01:30\n🔴 01:30–02:00\n🟢 02:00–24:00", text)
+
+    def test_change_notice_days_share_one_legend(self):
+        result = parse_schedule([{"from": "2026-11-13T22:00:00Z", "series": [
+            {"outage_queue_id": 24, "time_series_id": 3, "type": "OFF"}]},
+            {"from": "2026-11-14T22:00:00Z", "series": [
+            {"outage_queue_id": 24, "time_series_id": 5, "type": "POSSIBLE_OUTAGE"}]}], self.slots)
+        text = render_days(result, [date(2026, 11, 14), date(2026, 11, 15)], "5.1")
+        self.assertEqual(text.count("🔴 відключення"), 1)
+        self.assertTrue(text.endswith("🔴 відключення  🟡 можливе відключення\n🟢 світло є"))
+        self.assertIn("Без світла: 0:30\n\n📅 5.1 · 15.11", text)
+        self.assertIn("можливо ще: 0:30", text)
+
+    def test_possible_outage_never_hides_other_statuses(self):
+        result = self.schedule([(24, 1, "OFF"), (24, 1, "POSSIBLE_OUTAGE"),
+                                (24, 2, "POSSIBLE_OUTAGE"), (24, 2, "PROBABLY_OFF"),
+                                (24, 3, "POSSIBLE_OUTAGE")])
+        self.assertEqual([i.kind for i in result.intervals], ["OFF", "PROBABLY_OFF", "POSSIBLE_OUTAGE"])
+
     def test_possible_and_definite_are_separate(self):
         result = self.schedule([(24, 1, "PROBABLY_OFF"), (24, 2, "OFF")])
         self.assertEqual(len(result.intervals), 2)
-        self.assertIn("Можливе", render_day(result, date(2026, 11, 14)))
+        text = render_day(result, date(2026, 11, 14))
+        self.assertIn("🔴 00:30–01:00  ·🟠 з 00:00\n🟢 01:00–24:00", text)
+        self.assertNotIn("🟡", text)  # The legend lists only icons in use.
+        # A 🟠 edge not touching a 🔴 interval keeps its own row.
+        text = render_day(self.schedule([(24, 1, "PROBABLY_OFF"), (24, 2, "POSSIBLE_OUTAGE")]), date(2026, 11, 14))
+        self.assertIn("🟠 00:00–00:30\n🟡 00:30–01:00", text)
+        self.assertIn("🟠 світло може бути", text)
 
-    def test_unknown_status_or_slot_fails_closed(self):
-        for rows in [[(24, 1, "NEW_STATUS")], [(24, 99, "OFF")]]:
-            with self.assertRaises((ValueError, KeyError)):
-                self.schedule(rows)
+    def test_cross_midnight_interval_is_clipped_per_day(self):
+        result = parse_schedule([{"from": "2026-11-13T22:00:00Z", "series": [
+            {"outage_queue_id": 24, "time_series_id": 47, "type": "OFF"},
+            {"outage_queue_id": 24, "time_series_id": 48, "type": "OFF"}]},
+            {"from": "2026-11-14T22:00:00Z", "series": [
+            {"outage_queue_id": 24, "time_series_id": 1, "type": "OFF"}]}], self.slots)
+        self.assertEqual(len(result.intervals), 1)
+        self.assertIn("🔴 23:00–24:00\n\nБез світла: 1:00", render_day(result, date(2026, 11, 14)))
+        self.assertIn("🔴 00:00–00:30\n🟢 00:30–24:00\n\nБез світла: 0:30", render_day(result, date(2026, 11, 15)))
+
+    def test_unknown_status_is_skipped_but_unknown_slot_fails_closed(self):
+        with self.assertLogs("outage_bot.schedule", "WARNING") as logs:
+            result = self.schedule([(24, 1, "NEW_STATUS"), (24, 2, "OFF")])
+        self.assertEqual([i.kind for i in result.intervals], ["OFF"])
+        self.assertIn("NEW_STATUS", logs.output[0])
+        with self.assertRaises(KeyError):
+            self.schedule([(24, 99, "OFF")])
 
     def test_no_publication_differs_from_no_intervals(self):
         result = self.schedule([])
@@ -79,7 +154,7 @@ class ScheduleTests(unittest.TestCase):
 
     def test_describe_prefixes_status_circle(self):
         start = datetime(2026, 11, 16, 6, tzinfo=UTC)  # 08:00 Kyiv
-        for kind, icon in [("OFF", "🔴"), ("SURE_OFF", "🔴"), ("PROBABLY_OFF", "🟡")]:
+        for kind, icon in [("OFF", "🔴"), ("SURE_OFF", "🔴"), ("POSSIBLE_OUTAGE", "🟡"), ("PROBABLY_OFF", "🟠")]:
             text = describe(Interval(start, start + timedelta(hours=4), kind), include_date=False)
             self.assertEqual(text.splitlines()[0], f"{icon} 08:00 — 12:00")
             self.assertNotIn("🟢", text)

@@ -1,18 +1,28 @@
 """Provider-independent intervals and Mykolaiv response parsing."""
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
+import logging
 from zoneinfo import ZoneInfo
+
+LOG = logging.getLogger(__name__)
 
 KYIV = ZoneInfo("Europe/Kyiv")
 SOURCE = "https://off.energy.mk.ua/"
 STATUS_LABELS = {
     "OFF": "Відключення за графіком",
-    "PROBABLY_OFF": "Можливе відключення",
+    "PROBABLY_OFF": "Електропостачання можливе",
+    "POSSIBLE_OUTAGE": "Можливе відключення",
     "SURE_OFF": "Актуальне відключення за даними оператора",
 }
-STATUS_ICONS = {"OFF": "🔴", "SURE_OFF": "🔴", "PROBABLY_OFF": "🟡"}
+STATUS_ICONS = {"OFF": "🔴", "SURE_OFF": "🔴", "POSSIBLE_OUTAGE": "🟡", "PROBABLY_OFF": "🟠"}
+# Legend for the day view, one entry per icon, in display order.
+POWER_ON = "🟢"
+ICON_LEGEND = {"🔴": "відключення", "🟡": "можливе відключення", "🟠": "світло може бути", POWER_ON: "світло є"}
+DEFINITE = {"OFF", "SURE_OFF"}
 # When the provider sends several rows for one slot, the most severe one wins.
-SEVERITY = {"PROBABLY_OFF": 0, "OFF": 1, "SURE_OFF": 2}
+# POSSIBLE_OUTAGE is a background layer the operator sends under other statuses
+# (the site never lets it override another row), so it ranks lowest.
+SEVERITY = {"POSSIBLE_OUTAGE": 0, "PROBABLY_OFF": 1, "OFF": 2, "SURE_OFF": 3}
 
 
 def transition_day(day: date) -> bool:
@@ -61,6 +71,7 @@ def parse_schedule(active: list, slots: list, queue_id: int = 24) -> Schedule:
     slot_map = {s["id"]: (time.fromisoformat(s["start"]), time.fromisoformat(s["end"])) for s in slots}
     slot_kinds: dict[tuple[date, int], str] = {}
     days = set()
+    unknown: set[str] = set()
     for schedule in active:
         day = timestamp(schedule["from"]).astimezone(KYIV).date()
         days.add(day)
@@ -69,13 +80,17 @@ def parse_schedule(active: list, slots: list, queue_id: int = 24) -> Schedule:
                 continue
             kind = row["type"]
             if kind not in STATUS_LABELS:
-                raise ValueError(f"Unknown outage type: {kind}")
+                # A new operator status must not block the whole refresh.
+                unknown.add(kind)
+                continue
             slot = row["time_series_id"]
             if slot not in slot_map:
                 raise KeyError(f"Unknown time slot: {slot}")
             seen = slot_kinds.get((day, slot))
             if seen is None or SEVERITY[kind] > SEVERITY[seen]:
                 slot_kinds[(day, slot)] = kind
+    if unknown:
+        LOG.warning("Skipped unknown outage types: %s", ", ".join(sorted(unknown)))
     intervals = set()
     for (day, slot), kind in slot_kinds.items():
         start_time, end_time = slot_map[slot]
@@ -105,10 +120,105 @@ def describe(interval: Interval, *, include_date: bool = True) -> str:
     return f"{STATUS_ICONS[interval.kind]} {start.strftime(start_format)} — {end.strftime(end_format)}\n{label}"
 
 
-def render_day(schedule: Schedule, day: date, queue: str = "5.1") -> str:
+def _clock(moment: datetime, day: date) -> str:
+    local = moment.astimezone(KYIV)
+    return "24:00" if local.date() > day else local.strftime("%H:%M")
+
+
+def _duration(delta: timedelta) -> str:
+    minutes = int(delta.total_seconds()) // 60
+    return f"{minutes // 60}:{minutes % 60:02d}"
+
+
+@dataclass
+class _Row:
+    start: datetime  # Span including attached 🟠 edges, used for gaps, ▶ and hiding.
+    end: datetime
+    text: str
+
+
+def _rows(parts: list[tuple[datetime, datetime, str]], day: date) -> list[_Row]:
+    """One row per interval; 🟠 edges touching a 🔴 interval join that row."""
+    rows, used = [], set()
+    for n, (a, b, kind) in enumerate(parts):
+        if n in used:
+            continue
+        text = f"{STATUS_ICONS[kind]} {_clock(a, day)}–{_clock(b, day)}"
+        start, end = a, b
+        if kind in DEFINITE:
+            edges = []
+            if n and n - 1 not in used and parts[n - 1][2] == "PROBABLY_OFF" and parts[n - 1][1] == a:
+                # The edge before was emitted as its own row; take it back.
+                rows.pop()
+                start = parts[n - 1][0]
+                edges.append(f"з {_clock(start, day)}")
+            if n + 1 < len(parts) and parts[n + 1][2] == "PROBABLY_OFF" and parts[n + 1][0] == b:
+                used.add(n + 1)
+                end = parts[n + 1][1]
+                edges.append(f"до {_clock(end, day)}")
+            if edges:
+                text += "  ·🟠 " + ", ".join(edges)
+        rows.append(_Row(start, end, text))
+    return rows
+
+
+def day_view(schedule: Schedule, day: date, queue: str = "5.1",
+             now: datetime | None = None) -> tuple[str, list[str]]:
+    """The day's schedule without legend, and the icons it uses (for the legend)."""
+    header = f"📅 {queue} · {day:%d.%m} (Київ)"
     if day not in schedule.days:
-        return f"📅 Черга {queue} · {day:%d.%m}\n\nГрафік ще не опубліковано або недоступний."
+        return f"{header}\n\nГрафік ще не опубліковано або недоступний.", []
     start = datetime.combine(day, time.min, KYIV).astimezone(UTC)
     end = datetime.combine(day + timedelta(days=1), time.min, KYIV).astimezone(UTC)
-    rows = [describe(i, include_date=False) for i in schedule.intervals if i.start < end and i.end > start]
-    return f"📅 Черга {queue} · {day:%d.%m}\nЧас за Києвом\n\n" + ("\n\n".join(rows) if rows else "У публікації немає інтервалів відключення для цієї черги.")
+    # Clip to the day so cross-midnight intervals read 00:00/24:00 and totals stay per day.
+    parts = [(max(i.start, start), min(i.end, end), i.kind)
+             for i in schedule.intervals if i.start < end and i.end > start]
+    if not parts:
+        return f"{header}\n\nУ публікації немає інтервалів відключення для цієї черги.", []
+    totals: dict[str, timedelta] = {}
+    for a, b, kind in parts:
+        totals[STATUS_ICONS[kind]] = totals.get(STATUS_ICONS[kind], timedelta()) + (b - a)
+    rows, cursor = [], start
+    for row in _rows(parts, day):
+        if row.start > cursor:
+            rows.append(_Row(cursor, row.start, f"{POWER_ON} {_clock(cursor, day)}–{_clock(row.start, day)}"))
+        rows.append(row)
+        cursor = row.end
+    if cursor < end:
+        rows.append(_Row(cursor, end, f"{POWER_ON} {_clock(cursor, day)}–24:00"))
+    icons = {r.text.split(" ")[0] for r in rows}
+    if any("·🟠" in r.text for r in rows):
+        icons.add("🟠")
+    lines = []
+    if now is not None:
+        past = [r for r in rows if r.end <= now]
+        rows = [r for r in rows if r.end > now]
+        if past:
+            lines.append(f"⋯ минулі інтервали приховано ({len(past)})")
+        if not rows:
+            lines.append("На сьогодні інтервалів більше немає.")
+    lines += [("▶ " if now is not None and r.start <= now < r.end else "") + r.text for r in rows]
+    summary = [f"{label}: {_duration(totals[icon])}"
+               for icon, label in (("🔴", "Без світла"), ("🟡", "можливо ще")) if icon in totals]
+    text = f"{header}\n\n" + "\n".join(lines)
+    if summary:
+        text += "\n\n" + " · ".join(summary)
+    return text, [icon for icon in ICON_LEGEND if icon in icons]
+
+
+def legend(icons: list[str]) -> str:
+    entries = [f"{icon} {ICON_LEGEND[icon]}" for icon in ICON_LEGEND if icon in icons]
+    return "\n".join("  ".join(entries[n:n + 2]) for n in range(0, len(entries), 2))
+
+
+def render_day(schedule: Schedule, day: date, queue: str = "5.1", now: datetime | None = None) -> str:
+    text, icons = day_view(schedule, day, queue, now)
+    return text + (f"\n{legend(icons)}" if icons else "")
+
+
+def render_days(schedule: Schedule, days: list[date], queue: str, now: datetime | None = None) -> str:
+    """Several days with one shared legend at the bottom (used by change notices)."""
+    views = [day_view(schedule, day, queue, now) for day in days]
+    icons = {icon for _, used in views for icon in used}
+    text = "\n\n".join(view for view, _ in views)
+    return text + (f"\n\n{legend(list(icons))}" if icons else "")

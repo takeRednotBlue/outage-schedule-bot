@@ -145,8 +145,9 @@ class QueueTests(unittest.IsolatedAsyncioTestCase):
             # A failed refresh must leave all queue snapshots and freshness intact.
             before = self.store.get("schedules")
             success = self.store.get("last_success")
-            rows[1]["type"] = "UNKNOWN"
-            with self.assertRaises(ValueError):
+            # Unknown statuses are skipped, but an unknown time slot still rejects the refresh.
+            rows[1]["time_series_id"] = 999
+            with self.assertRaises(KeyError):
                 await self.app.fetch()
             self.assertEqual(self.store.get("schedules"), before)
             self.assertEqual(self.store.get("last_success"), success)

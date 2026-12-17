@@ -51,7 +51,7 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.bot.send_message.await_count, 1)
 
     def possible(self, start, end):
-        self.store.put("schedule", Schedule([Interval(start, end, "PROBABLY_OFF")],
+        self.store.put("schedule", Schedule([Interval(start, end, "POSSIBLE_OUTAGE")],
                                             {self.now.astimezone(KYIV).date()}).to_json())
 
     async def test_no_probable_mode_skips_possible_intervals(self):
@@ -62,6 +62,18 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
         self.store.notify_mode(123, "all")
         await self.app.notify()
         self.assertIn("Можливе відключення", self.bot.send_message.call_args.args[1])
+        self.assertIn("🟡", self.bot.send_message.call_args.args[1])
+
+    async def test_no_probable_mode_skips_power_possible_intervals(self):
+        self.store.put("schedule", Schedule([Interval(self.now - timedelta(seconds=10), self.now + timedelta(hours=1),
+                                                      "PROBABLY_OFF")], {self.now.astimezone(KYIV).date()}).to_json())
+        self.store.notify_mode(123, "no_probable")
+        await self.app.notify()
+        self.bot.send_message.assert_not_awaited()
+        self.store.notify_mode(123, "all")
+        await self.app.notify()
+        self.assertIn("🟠", self.bot.send_message.call_args.args[1])
+        self.assertIn("Електропостачання можливе", self.bot.send_message.call_args.args[1])
 
     async def test_switch_mid_possible_interval_drops_its_end(self):
         self.possible(self.now - timedelta(hours=1), self.now - timedelta(seconds=10))

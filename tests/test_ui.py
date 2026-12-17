@@ -131,11 +131,11 @@ class InlineMenuTests(unittest.IsolatedAsyncioTestCase):
     async def test_mode_buttons_change_and_mark_current(self):
         _, kb = self.app.screen(1, "/settings")
         self.assertEqual(buttons(kb)["ui:settings:all"], "✓ Усі")
-        self.assertEqual(buttons(kb)["ui:settings:no_probable"], "Без 🟡 можливих")
+        self.assertEqual(buttons(kb)["ui:settings:no_probable"], "Без можливих")
         await self.click("ui:settings:no_probable")
         self.assertEqual(self.store.subscriber(1)["notify_mode"], "no_probable")
-        self.assertIn("🔔 Інтервали: без 🟡 можливих.", self.edited().args[0])
-        self.assertEqual(buttons(self.edited().kwargs["reply_markup"])["ui:settings:no_probable"], "✓ Без 🟡 можливих")
+        self.assertIn("🔔 Інтервали: без можливих.", self.edited().args[0])
+        self.assertEqual(buttons(self.edited().kwargs["reply_markup"])["ui:settings:no_probable"], "✓ Без можливих")
         await self.click("ui:settings:foo")
         self.assertEqual(self.store.subscriber(1)["notify_mode"], "no_probable")
 

@@ -4,6 +4,13 @@ from datetime import datetime, timedelta
 from .schedule import KYIV, STATUS_LABELS, Schedule, describe, transition_day
 
 
+START_TEXT = {
+    "SURE_OFF": "⚡ Оператор позначив інтервал як актуальне відключення.",
+    "POSSIBLE_OUTAGE": "⚡ Початок інтервалу можливого відключення",
+    "PROBABLY_OFF": "⚡ Початок інтервалу «Електропостачання можливе»",
+}
+
+
 def due_events(schedule: Schedule, now: datetime, minutes: int, since: float, queue: str = "5.1",
                kinds: frozenset = frozenset(STATUS_LABELS)):
     if transition_day(now.astimezone(KYIV).date()):
@@ -12,8 +19,7 @@ def due_events(schedule: Schedule, now: datetime, minutes: int, since: float, qu
     for interval in schedule.intervals:
         if interval.kind not in kinds:
             continue  # The user does not follow this status.
-        start_text = ("⚡ Оператор позначив інтервал як актуальне відключення."
-                      if interval.kind == "SURE_OFF" else "⚡ Початок інтервалу за графіком")
+        start_text = START_TEXT.get(interval.kind, "⚡ Початок інтервалу за графіком")
         events = [
             ("before", interval.start - timedelta(minutes=minutes),
              f"⏰ Нагадування за {minutes} хв\nЧерга {queue} · час за Києвом\n\n{describe(interval)}"),

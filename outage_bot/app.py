@@ -16,7 +16,7 @@ from aiogram.types import BotCommand, CallbackQuery, LinkPreviewOptions, Message
 
 from .engine import due_events
 from .gav import DEFAULT_GAV, gav_sort_key, next_episodes, parse_gav_catalog
-from .schedule import KYIV, SOURCE, describe, parse_schedule, render_day
+from .schedule import KYIV, SOURCE, describe, parse_schedule, render_day, render_days
 from .storage import Store
 from .ui import delete_menu, gav_menu, menu, queue_menu, settings_menu
 
@@ -24,8 +24,10 @@ LOG = logging.getLogger(__name__)
 BASE = "https://off.energy.mk.ua"
 DEFAULT_QUEUES = [f"{group}.{part}" for group in range(1, 7) for part in (1, 2)]
 # Which interval statuses each notification mode announces (reminder, start, end).
-NOTIFY_MODES = {"all": frozenset({"OFF", "SURE_OFF", "PROBABLY_OFF"}), "no_probable": frozenset({"OFF", "SURE_OFF"})}
-MODE_TEXT = {"all": "усі інтервали", "no_probable": "без 🟡 можливих"}
+# "no_probable" drops both "possible" statuses (🟡 possible outage, 🟠 power possible).
+NOTIFY_MODES = {"all": frozenset({"OFF", "SURE_OFF", "PROBABLY_OFF", "POSSIBLE_OUTAGE"}),
+                "no_probable": frozenset({"OFF", "SURE_OFF"})}
+MODE_TEXT = {"all": "усі інтервали", "no_probable": "без можливих"}
 HELP_TEXT = (
     "/menu — головне меню з кнопками\n\n"
     "Графік\n"
@@ -34,7 +36,7 @@ HELP_TEXT = (
     "/queue — обрати чергу ГПВ\n"
     "/gav — обрати чергу ГАВ (аварійні відключення)\n"
     "/settings — час нагадування і які інтервали сповіщати\n"
-    "/settings all — усі інтервали, /settings no_probable — без 🟡 можливих\n/status — стан бота й свіжість даних\n"
+    "/settings all — усі інтервали, /settings no_probable — без можливих (🟡 і 🟠)\n/status — стан бота й свіжість даних\n"
     "/pause — призупинити сповіщення\n/resume — відновити\n/delete — видалити підписку"
 )
 
@@ -173,7 +175,7 @@ class Application:
                     day = now.astimezone(KYIV).date()
                     await self.send_once(chat_id, f"queue:{queue}:change:{revision}",
                                          "🔄 Графік змінився\nПопередні нагадування можуть бути неактуальними.\n\n" +
-                                         render_day(schedule, day, queue) + "\n\n" + render_day(schedule, day + timedelta(days=1), queue), now.timestamp())
+                                         render_days(schedule, [day, day + timedelta(days=1)], queue, now), now.timestamp())
                     if self.store.get(f"change:{chat_id}") == revision:
                         self.store.put(f"change:{chat_id}", None)
                 for key, text in due_events(schedule, now, subscriber["minutes"], subscriber["since"], queue,
@@ -322,7 +324,7 @@ class Application:
                     text = "У доступному графіку немає наступних інтервалів."
             else:
                 day = now.astimezone(KYIV).date() + timedelta(days=command == "/tomorrow")
-                text = render_day(schedule, day, queue)
+                text = render_day(schedule, day, queue, now)
             if schedule and not self.fresh(now.timestamp()):
                 text = "⚠️ Збережені дані застарілі.\n\n" + text
             if gav := self.gav_active(subscriber):
